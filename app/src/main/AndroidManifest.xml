@@ -66,6 +66,20 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".ui.mini.MiniSessionActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTask"
+            android:supportsPictureInPicture="true"
+            android:resizeableActivity="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:theme="@style/Theme.OpenCode.Mini" />
+
+        <receiver
+            android:name=".ui.mini.MiniSessionStopReceiver"
+            android:exported="false" />
+
         <service
             android:name=".service.OpenCodeConnectionService"
             android:enabled="true"

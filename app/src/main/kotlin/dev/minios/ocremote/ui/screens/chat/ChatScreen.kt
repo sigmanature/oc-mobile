@@ -1076,6 +1076,7 @@ fun ChatScreen(
     onNavigateToChildSession: (sessionId: String) -> Unit = {},
     onOpenInWebView: () -> Unit = {},
     onOpenWorkspace: (directory: String) -> Unit = {},
+    onOpenMiniWindow: () -> Unit = {},
     onOpenServerFile: (directory: String, href: String) -> Unit = { _, _ -> },
     onManageModels: () -> Unit = {},
     initialSharedAttachments: List<Uri> = emptyList(),
@@ -2089,6 +2090,15 @@ fun ChatScreen(
                     }
                 },
                 actions = {
+                    IconButton(
+                        onClick = onOpenMiniWindow,
+                        enabled = uiState.sessionLoaded,
+                    ) {
+                        Icon(
+                            Lucide.PictureInPicture2,
+                            contentDescription = stringResource(R.string.mini_open_window),
+                        )
+                    }
                     if (!desktopTabsVisible) dev.minios.ocremote.ui.components.SessionTabsButton(openTabCount, onOpenTabs)
                     if (
                         uiState.parentSessionId != null &&

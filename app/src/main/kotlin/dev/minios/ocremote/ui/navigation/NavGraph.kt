@@ -48,6 +48,7 @@ import dev.minios.ocremote.data.repository.SettingsRepository
 import dev.minios.ocremote.domain.model.ServerConfig
 import dev.minios.ocremote.domain.model.Session
 import dev.minios.ocremote.domain.model.SessionCategory
+import dev.minios.ocremote.ui.mini.MiniSessionActivity
 import dev.minios.ocremote.ui.screens.chat.ChatScreen
 import dev.minios.ocremote.ui.screens.files.WorkspaceFilesScreen
 import dev.minios.ocremote.ui.screens.home.HomeScreen
@@ -1083,6 +1084,13 @@ fun NavGraph(
                             serverId = serverId,
                         ),
                     )
+                },
+                onOpenMiniWindow = {
+                    val intent = Intent(context, MiniSessionActivity::class.java).apply {
+                        putExtra(OpenCodeConnectionService.EXTRA_SERVER_ID, serverId)
+                        putExtra(OpenCodeConnectionService.EXTRA_SESSION_ID, sessionId)
+                    }
+                    context.startActivity(intent)
                 },
                 onOpenServerFile = { directory, href ->
                     val authPassword = sharePickerServers.firstOrNull { it.id == serverId }?.password ?: password
