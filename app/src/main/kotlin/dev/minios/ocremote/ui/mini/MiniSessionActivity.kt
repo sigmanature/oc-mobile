@@ -98,7 +98,6 @@ class MiniSessionActivity : ComponentActivity() {
     private var serverConfig: ServerConfig? = null
     private var pipEntered = false
     private var wasInPip = false
-    private var stopping = false
     private var inPip by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -141,7 +140,19 @@ class MiniSessionActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        stopping = false
+
+        // The activity was expanded from PiP (double tap or the system
+        // fullscreen button). Go straight to the conversation instead of
+        // showing the full-screen mini layout and asking for another tap.
+        // Closing the PiP window never resumes the activity, so it does not
+        // trigger this path.
+        if (wasInPip && !isInPictureInPictureMode && !isFinishing) {
+            Log.d(TAG, "PiP expanded, opening chat")
+            wasInPip = false
+            openChat()
+            return
+        }
+
         if (!pipEntered && !isInPictureInPictureMode) {
             pipEntered = true
             updatePipParams()
@@ -159,31 +170,9 @@ class MiniSessionActivity : ComponentActivity() {
         newConfig: Configuration,
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
-
-        // PiP intercepts the first tap to show its system menu, so the app
-        // cannot turn a single tap into "open chat". The best available
-        // shortcut is to treat the system expand action (double tap / the
-        // fullscreen button) as "go back to the conversation" instead of
-        // showing the full-screen mini layout and requiring another tap.
-        if (wasInPip && !isInPictureInPictureMode) {
-            window.decorView.postDelayed({
-                // Closing the PiP window also leaves PiP; only navigate when
-                // the activity is still the resumed one.
-                if (!isFinishing && !isDestroyed && !stopping &&
-                    lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
-                ) {
-                    openChat()
-                }
-            }, 120L)
-        }
-
-        wasInPip = isInPictureInPictureMode
+        Log.d(TAG, "PiP mode changed: inPip=$isInPictureInPictureMode")
+        if (isInPictureInPictureMode) wasInPip = true
         inPip = isInPictureInPictureMode
-    }
-
-    override fun onStop() {
-        stopping = true
-        super.onStop()
     }
 
     private fun buildPipParams(): PictureInPictureParams {
