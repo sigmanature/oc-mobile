@@ -489,9 +489,10 @@ fun HomeScreen(
         if (uiState.showAddServerDialog) {
             ServerDialog(
                 server = uiState.editingServer,
+                recentSshHosts = uiState.servers.mapNotNull { it.sshHost }.distinct(),
                 onDismiss = { viewModel.hideServerDialog() },
-                onSave = { name, url, username, password, autoConnect ->
-                    viewModel.saveServer(name, url, username, password, autoConnect)
+                onSave = { config ->
+                    viewModel.saveServer(config)
                 }
             )
         }

@@ -47,7 +47,7 @@ android {
     buildTypes {
         debug {
             applicationIdSuffix = ".debug"
-            manifestPlaceholders["appLabel"] = "OC Remote Dev"
+            manifestPlaceholders["appLabel"] = "OC Mobile Dev"
         }
         release {
             manifestPlaceholders["appLabel"] = "@string/app_name"
@@ -125,6 +125,11 @@ dependencies {
     // Kotlinx Serialization
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.1")
     implementation("com.google.code.gson:gson:2.11.0")
+
+    // SSH local port forwarding for servers reachable only over SSH.
+    // Vendored as a local JAR so incremental builds do not depend on
+    // Maven Central metadata being reachable.
+    implementation(files("libs/jsch-0.2.20.jar"))
 
     // Coroutines
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")

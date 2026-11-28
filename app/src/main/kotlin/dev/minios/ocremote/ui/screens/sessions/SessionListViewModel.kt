@@ -13,6 +13,7 @@ import dev.minios.ocremote.data.repository.EventReducer
 import dev.minios.ocremote.data.repository.DirectoryScope
 import dev.minios.ocremote.data.repository.SettingsRepository
 import dev.minios.ocremote.data.repository.ServerConnectionStateRepository
+import dev.minios.ocremote.data.repository.ServerRepository
 import dev.minios.ocremote.domain.model.Project
 import dev.minios.ocremote.domain.model.Session
 import dev.minios.ocremote.domain.model.SessionStatus
@@ -53,6 +54,7 @@ data class SessionListUiState(
     val selectedIds: Set<String> = emptySet(),
     val isSelectionMode: Boolean = false,
     val categories: List<SessionCategory> = emptyList(),
+    val preferredDirectory: String? = null,
 )
 
 /** A group of sessions belonging to a project. */
@@ -184,6 +186,7 @@ class SessionListViewModel @Inject constructor(
     private val api: OpenCodeApi,
     private val settingsRepository: SettingsRepository,
     private val connectionStateRepository: ServerConnectionStateRepository,
+    private val serverRepository: ServerRepository,
 ) : ViewModel() {
 
     val serverUrl: String = savedStateHandle.get<String>("serverUrl").orEmpty()
@@ -229,6 +232,7 @@ class SessionListViewModel @Inject constructor(
     private val _isLoading = MutableStateFlow(true)
     private val _projects = MutableStateFlow<List<Project>>(emptyList())
     private val _homeDir = MutableStateFlow<String?>(null)
+    private val _defaultDirectory = MutableStateFlow<String?>(null)
     private val _selectedIds = MutableStateFlow<Set<String>>(emptySet())
     private val _navigateToSession = MutableSharedFlow<String>(extraBufferCapacity = 1)
     private var sessionLoadJob: Job? = null
@@ -251,6 +255,7 @@ class SessionListViewModel @Inject constructor(
             sessionCategories,
             categoryAssignments,
             settingsRepository.sessionFeatures,
+            _defaultDirectory,
         )
     ) { values ->
         val allSessions = values[0] as List<Session>
@@ -266,6 +271,7 @@ class SessionListViewModel @Inject constructor(
         val categories = values[10] as List<SessionCategory>
         val assignments = values[11] as Map<String, String>
         val features = values[12] as dev.minios.ocremote.domain.model.SessionFeatures
+        val defaultDirectory = values[13] as String?
         val favoriteOrder = if (features.favorites) favoriteIds.withIndex().associate { (index, id) -> id to index } else emptyMap()
         val categoriesById = if (features.categories) categories.associateBy { it.id } else emptyMap()
 
@@ -284,6 +290,13 @@ class SessionListViewModel @Inject constructor(
             }
 
         val groups = buildProjectSessionGroups(sessions, projects, homeDir, branches, serverId)
+        Log.d(TAG, "defaultDirectory=$defaultDirectory groups=${groups.map { it.directory }}")
+        // Keep the workspace the user pinned for this server at the top.
+        val orderedGroups = if (defaultDirectory.isNullOrBlank()) {
+            groups
+        } else {
+            groups.sortedByDescending { it.directory == defaultDirectory }
+        }
 
         val visibleSessionIds = sessions.map { it.session.id }.toSet()
         val validSelectedIds = selectedIds.intersect(visibleSessionIds)
@@ -292,7 +305,7 @@ class SessionListViewModel @Inject constructor(
         }
 
         SessionListUiState(
-            sessionGroups = groups,
+            sessionGroups = orderedGroups,
             projects = projects,
             serverName = serverName,
             isLoading = loading,
@@ -300,6 +313,7 @@ class SessionListViewModel @Inject constructor(
             selectedIds = validSelectedIds,
             isSelectionMode = validSelectedIds.isNotEmpty(),
             categories = if (features.categories) categories else emptyList(),
+            preferredDirectory = defaultDirectory,
         )
     }.stateIn(
         viewModelScope,
@@ -308,6 +322,11 @@ class SessionListViewModel @Inject constructor(
     )
 
     init {
+        viewModelScope.launch {
+            val config = serverRepository.getServer(serverId)
+            Log.d(TAG, "defaultDirectory config=${config?.defaultDirectory} serverId=$serverId")
+            _defaultDirectory.value = config?.defaultDirectory
+        }
         viewModelScope.launch {
             connectionStateRepository.connectedServerIds
                 .map { serverId in it }

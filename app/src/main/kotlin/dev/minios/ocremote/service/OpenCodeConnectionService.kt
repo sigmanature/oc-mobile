@@ -9,9 +9,12 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.os.Binder
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
+import android.widget.Toast
 import dev.minios.ocremote.logging.AppLogger as Log
 import androidx.core.app.NotificationCompat
 import dev.minios.ocremote.BuildConfig
@@ -25,6 +28,8 @@ import dev.minios.ocremote.data.repository.ServerRepository
 import dev.minios.ocremote.data.repository.normalizeServerUrl
 import dev.minios.ocremote.data.repository.ServerConnectionStateRepository
 import dev.minios.ocremote.data.repository.SettingsRepository
+import dev.minios.ocremote.data.ssh.SshTunnelManager
+import dev.minios.ocremote.domain.model.CredentialMode
 import dev.minios.ocremote.domain.model.Message
 import dev.minios.ocremote.domain.model.Part
 import dev.minios.ocremote.domain.model.ServerConfig
@@ -138,6 +143,9 @@ class OpenCodeConnectionService : Service() {
 
     @Inject
     lateinit var serverConnectionStateRepository: ServerConnectionStateRepository
+
+    @Inject
+    lateinit var sshTunnelManager: SshTunnelManager
 
     private val binder = LocalBinder()
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -267,15 +275,20 @@ class OpenCodeConnectionService : Service() {
         val serverId = intent?.getStringExtra("server_id")
         val serverUrl = intent?.getStringExtra("server_url")
         if (serverId != null && serverUrl != null) {
-            connect(
-                ServerConfig(
-                    id = serverId,
-                    url = serverUrl,
-                    username = intent.getStringExtra("server_username") ?: "opencode",
-                    password = intent.getStringExtra("server_password"),
-                    name = intent.getStringExtra("server_name"),
+            // Prefer the persisted config: it carries SSH/default-workspace
+            // fields that the notification/intent extras do not.
+            serviceScope.launch {
+                val stored = serverRepository.getServer(serverId)
+                connect(
+                    stored ?: ServerConfig(
+                        id = serverId,
+                        url = serverUrl,
+                        username = intent.getStringExtra("server_username") ?: "opencode",
+                        password = intent.getStringExtra("server_password"),
+                        name = intent.getStringExtra("server_name"),
+                    )
                 )
-            )
+            }
             return START_NOT_STICKY
         }
 
@@ -304,6 +317,7 @@ class OpenCodeConnectionService : Service() {
         super.onDestroy()
         if (BuildConfig.DEBUG) Log.d(TAG, "Service destroyed")
         disconnectAllInternal(stopService = false)
+        sshTunnelManager.stopAll()
         serviceScope.cancel()
     }
 
@@ -316,7 +330,36 @@ class OpenCodeConnectionService : Service() {
     @Synchronized
     fun connect(server: ServerConfig) {
         explicitlyDisconnectedServerIds.remove(server.id)
-        connectInternal(server)
+        if (!server.sshEnabled) {
+            connectInternal(server)
+            return
+        }
+        // Starting the tunnel can block on DNS/SSH handshake; keep it off the
+        // binder thread. The SSE reconnect loop will retry against the local
+        // port once the tunnel is up.
+        serviceScope.launch {
+            try {
+                val resolvedPassword = withContext(Dispatchers.IO) {
+                    sshTunnelManager.ensure(server)
+                    sshTunnelManager.openCodePassword(server)
+                }
+                connectInternal(server.copy(password = resolvedPassword))
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                // Catch Error as well: a missing JSch/slf4j class must fail
+                // this connection, not kill the whole app process.
+                Log.e(TAG, "SSH tunnel failed for ${server.displayName}", error)
+                _connectingServerIds.update { it - server.id }
+                Handler(Looper.getMainLooper()).post {
+                    Toast.makeText(
+                        this@OpenCodeConnectionService,
+                        "SSH 隧道失败：${error.message ?: error.javaClass.simpleName}",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                }
+            }
+        }
     }
 
     @Synchronized
@@ -367,6 +410,7 @@ class OpenCodeConnectionService : Service() {
         if (BuildConfig.DEBUG) Log.d(TAG, "Disconnecting server $serverId")
 
         explicitlyDisconnectedServerIds.add(serverId)
+        sshTunnelManager.stop(serverId)
         val state = connections.remove(serverId) ?: return
         state.sseJob.cancel()
         reconciliationJobs.remove(serverId)?.cancel()
@@ -405,6 +449,7 @@ class OpenCodeConnectionService : Service() {
         }
         reconciliationJobs.values.forEach { it.cancel() }
         reconciliationJobs.clear()
+        sshTunnelManager.stopAll()
         val serverIds = connections.keys.toList()
         connections.clear()
 
@@ -516,11 +561,13 @@ class OpenCodeConnectionService : Service() {
 
     private fun startSseConnection(
         server: ServerConfig,
-        conn: ServerConnection,
+        initialConn: ServerConnection,
         preload: Boolean = true,
     ): Job {
         return serviceScope.launch(start = CoroutineStart.LAZY) {
             val currentJob = coroutineContext[Job]!!
+            var conn = initialConn
+            var currentPassword = server.password
             var attempt = 0
             var failureStartedAt: Long? = SystemClock.elapsedRealtime()
             var preloaded = !preload
@@ -568,6 +615,13 @@ class OpenCodeConnectionService : Service() {
                 }
 
                 try {
+                    // The SSE client connects to the local forwarded port.
+                    // Re-check/recreate the SSH tunnel before every attempt:
+                    // a dead listener otherwise produces an endless
+                    // ECONNREFUSED reconnect loop.
+                    if (server.sshEnabled) {
+                        withContext(Dispatchers.IO) { sshTunnelManager.ensure(server) }
+                    }
                     sseClient.connectToGlobalEvents(
                         conn = conn,
                         onOpen = {
@@ -606,6 +660,26 @@ class OpenCodeConnectionService : Service() {
                 } catch (e: dev.minios.ocremote.data.api.SseAuthException) {
                     Log.e(TAG, "[${server.displayName}] Authentication failed; automatic reconnect stopped", e)
                     updateServerConnected(server.id, false, currentJob)
+                    if (server.sshEnabled && server.credentialMode == CredentialMode.AUTO) {
+                        // The generated OpenCode password may rotate while the
+                        // app is connected. Refresh it over SSH once and retry
+                        // the same SSE job instead of tearing the server down.
+                        val refreshed = runCatching {
+                            withContext(Dispatchers.IO) {
+                                sshTunnelManager.ensure(server)
+                                sshTunnelManager.openCodePassword(server, forceRefresh = true)
+                            }
+                        }.getOrNull()
+                        if (!refreshed.isNullOrBlank() && refreshed != currentPassword) {
+                            currentPassword = refreshed
+                            conn = ServerConnection.from(server.url, server.username, refreshed)
+                            serverRepository.updateServer(server.copy(password = refreshed))
+                            attempt = 0
+                            failureStartedAt = SystemClock.elapsedRealtime()
+                            Log.i(TAG, "[${server.displayName}] OpenCode credential refreshed after 401; retrying SSE")
+                            continue
+                        }
+                    }
                     cleanupTerminatedConnection(server.id, currentJob)
                     break
                 } catch (e: dev.minios.ocremote.data.api.SseConnectionException) {

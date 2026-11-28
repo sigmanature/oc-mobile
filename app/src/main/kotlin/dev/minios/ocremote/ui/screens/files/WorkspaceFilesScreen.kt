@@ -34,7 +34,9 @@ import dev.minios.ocremote.ui.components.AppDropdownMenu
 import dev.minios.ocremote.ui.components.AppDropdownMenuItem
 import dev.minios.ocremote.ui.components.AppDialog
 import dev.minios.ocremote.data.api.FileNode
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -51,6 +53,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -476,16 +479,42 @@ private fun WorkspaceFileContent(
         else -> {
             val language = remember(preview.node.name) { workspaceSyntaxLanguage(preview.node.name) }
             val darkMode = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-            val text = remember(preview.content.content, language, darkMode) {
-                if (language == null || preview.content.content.length > MAX_HIGHLIGHTED_FILE_CHARS) {
-                    AnnotatedString(preview.content.content)
+            val plainText = remember(preview.content.content) {
+                AnnotatedString(preview.content.content)
+            }
+            // Highlighting a large file synchronously in composition blocks
+            // the navigation transition and every recomposition. Render plain
+            // text first, then swap in the highlighted text off the main thread.
+            val highlightedText by produceState<AnnotatedString?>(
+                initialValue = null,
+                preview.content.content,
+                language,
+                darkMode,
+            ) {
+                value = if (language == null || preview.content.content.length > MAX_HIGHLIGHTED_FILE_CHARS) {
+                    plainText
                 } else {
-                    buildSafeHighlightedAnnotatedString(
-                        code = preview.content.content,
-                        language = language,
-                        highlightsBuilder = Highlights.Builder().theme(SyntaxThemes.default(darkMode)),
-                    )
+                    withContext(Dispatchers.Default) {
+                        runCatching {
+                            buildSafeHighlightedAnnotatedString(
+                                code = preview.content.content,
+                                language = language,
+                                highlightsBuilder = Highlights.Builder().theme(SyntaxThemes.default(darkMode)),
+                            )
+                        }.getOrDefault(plainText)
+                    }
                 }
+            }
+            val text = highlightedText ?: plainText
+            if (preview.windowStartLine != null) {
+                Text(
+                    text = "仅显示第 ${preview.windowStartLine}-${preview.windowEndLine ?: preview.windowStartLine} 行 / 共 ${preview.totalLines ?: "?"} 行；下载查看完整文件",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                )
             }
             val vertical = rememberScrollState()
             val selectionColor = MaterialTheme.colorScheme.primaryContainer
@@ -682,4 +711,4 @@ internal fun workspaceFileIconColor(kind: WorkspaceFileKind): Color = when (kind
     WorkspaceFileKind.Document, WorkspaceFileKind.Generic -> MaterialTheme.colorScheme.onSurfaceVariant
 }
 
-private const val MAX_HIGHLIGHTED_FILE_CHARS = 500_000
+private const val MAX_HIGHLIGHTED_FILE_CHARS = 150_000

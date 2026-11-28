@@ -367,22 +367,24 @@ fun NavGraph(
             androidx.compose.animation.scaleOut(androidx.compose.animation.core.tween(180), targetScale = 0.98f),
     ) {
         SessionTabsSheet(
-            tabs = openTabs.filterIsInstance<SessionTab>(),
+            tabs = openTabs,
             servers = sharePickerServers,
             sessions = sharePickerSessions,
             statuses = sessionStatuses,
             attentionSessionIds = pendingInteractions.mapTo(mutableSetOf()) { it.sessionId },
             connectedServerIds = connectedServerIds,
             activeKey = currentPage?.key ?: currentEntry?.arguments?.let { "${it.getString("serverId")}:${it.getString("sessionId")}" },
-            canUndo = workspace.closed.any { it.tab is SessionTab },
+            canUndo = workspace.closed.isNotEmpty(),
             onSelect = { tab ->
                 insertionAnchor?.let { sessionWorkspace.openAfter(tab, it) }
                 insertionAnchor = null
                 activateTab(tab)
             },
             onClose = { tab -> closeTabs(setOf(tab.key), keepSwitcher = true, notify = false) },
-            onUndo = { restoreClosedTab(sessionsOnly = true) },
-            onMove = { tab, delta -> sessionWorkspace.moveSession(tab.key, delta) },
+            onUndo = { restoreClosedTab(sessionsOnly = false) },
+            onMove = { tab, delta ->
+                if (tab is SessionTab) sessionWorkspace.moveSession(tab.key, delta)
+            },
             onAdd = {
                 showTabs = false
                 navController.navigate(Screen.Home.route) { popUpTo(Screen.Home.route); launchSingleTop = true }
@@ -602,6 +604,9 @@ fun NavGraph(
     BoxWithConstraints(Modifier.fillMaxSize()) {
     // Keep the desktop strip stable when the search field opens the soft keyboard.
     val desktopTabs = maxWidth >= 840.dp
+    // The mobile tabs sheet is a portrait-only surface; close it when the
+    // desktop strip takes over after a rotation or window resize.
+    LaunchedEffect(desktopTabs) { if (desktopTabs) showTabs = false }
     LaunchedEffect(currentPage, desktopTabs, sessionFeatures.tabs) {
         if (desktopTabs && sessionFeatures.tabs && currentPage != null) sessionWorkspace.openPage(currentPage)
     }
@@ -656,7 +661,7 @@ fun NavGraph(
             HomeScreen(
                 desktopMode = desktopTabs,
                 onOpenUpdateDetails = { navController.navigate(Screen.UpdateDetails.route) { launchSingleTop = true } },
-                openTabCount = openTabs.count { it is SessionTab },
+                openTabCount = openTabs.size,
                 onOpenTabs = { openSessionPicker = false; showTabs = true },
                 addServerRequest = addServerRequest,
                 onAddServerRequestHandled = { addServerRequest = 0 },
@@ -954,6 +959,9 @@ fun NavGraph(
                 onConnectServer = {
                     connectServer(serverId, serverName, serverUrl, username, password)
                 },
+                openTabCount = openTabs.size,
+                onOpenTabs = { openSessionPicker = false; showTabs = true },
+                showTabsButton = !desktopTabs,
                 onNavigateToChat = { sessionId, openTerminal ->
                     navController.navigate(
                         Screen.Chat.createRoute(
@@ -1016,7 +1024,7 @@ fun NavGraph(
                     if (navController.currentBackStackEntry?.id == backStackEntry.id) terminalModeActive = it
                 },
                 tabsOverlayVisible = tabsVisibility.currentState || tabsVisibility.targetState,
-                openTabCount = openTabs.count { it is SessionTab },
+                openTabCount = openTabs.size,
                 onOpenTabs = { openSessionPicker = false; showTabs = true },
                 onNavigateBack = {
                     navController.popBackStack()
@@ -1065,19 +1073,21 @@ fun NavGraph(
                     navController.navigate(route) { launchSingleTop = true }
                 },
                 onOpenWorkspace = { directory ->
+                    val authPassword = sharePickerServers.firstOrNull { it.id == serverId }?.password ?: password
                     navController.navigate(
                         Screen.WorkspaceFiles.createRoute(
                             serverUrl = serverUrl,
                             username = username,
-                            password = password,
+                            password = authPassword,
                             directory = directory,
                             serverId = serverId,
                         ),
                     )
                 },
                 onOpenServerFile = { directory, href ->
+                    val authPassword = sharePickerServers.firstOrNull { it.id == serverId }?.password ?: password
                     navController.navigate(Screen.WorkspaceFiles.createRoute(
-                        serverUrl, username, password, directory, filePath = href, serverId = serverId,
+                        serverUrl, username, authPassword, directory, filePath = href, serverId = serverId,
                     ))
                 },
                 onManageModels = {
@@ -1137,7 +1147,7 @@ fun NavGraph(
     }
     }
     TabsOverlay()
-    if (showClosedTabs) ClosedTabsDialog(if (desktopTabs) workspace.closed else workspace.closed.filter { it.tab is SessionTab }, sharePickerServers,
+    if (showClosedTabs) ClosedTabsDialog(workspace.closed, sharePickerServers,
         onRestore = { showClosedTabs = false; restoreClosedTab(it) }, onDismiss = { showClosedTabs = false })
     dev.minios.ocremote.ui.components.AppSnackbarHost(desktopSnackbar,
         Modifier.align(Alignment.BottomCenter).navigationBarsPadding().widthIn(max = 560.dp))

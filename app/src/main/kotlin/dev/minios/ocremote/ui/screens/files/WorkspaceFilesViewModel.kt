@@ -37,6 +37,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.net.URLConnection
 import java.util.Base64
 import javax.inject.Inject
@@ -47,7 +48,61 @@ data class WorkspaceFilePreview(
     val line: Int? = null,
     val endLine: Int? = null,
     val requiresDownload: Boolean = false,
+    // Large files are rendered as a window; null means the full file fits.
+    val windowStartLine: Int? = null,
+    val windowEndLine: Int? = null,
+    val totalLines: Int? = null,
 )
+
+private const val PREVIEW_CONTEXT_LINES = 160
+private const val MAX_PREVIEW_LINES = 1200
+
+private data class SlicedPreview(
+    val content: FileContent,
+    val line: Int?,
+    val endLine: Int?,
+    val windowStart: Int?,
+    val windowEnd: Int?,
+    val totalLines: Int?,
+)
+
+/**
+ * A single Compose Text containing an entire large file is extremely expensive
+ * to measure, scroll and select. For code links keep the target line range and
+ * a context window; for huge files without a line keep the first page.
+ */
+private fun slicePreview(content: FileContent, line: Int?, endLine: Int?): SlicedPreview {
+    if (content.type != "text" || content.content.isEmpty()) {
+        return SlicedPreview(content, line, endLine, null, null, null)
+    }
+    val lines = content.content.split('\n')
+    val total = lines.size
+    var start = 0
+    var end = total
+    if (line != null) {
+        val anchorStart = (line - 1).coerceIn(0, (total - 1).coerceAtLeast(0))
+        val anchorEnd = ((endLine ?: line) - 1)
+            .coerceIn(anchorStart, (total - 1).coerceAtLeast(0))
+        start = (anchorStart - PREVIEW_CONTEXT_LINES).coerceAtLeast(0)
+        end = (anchorEnd + PREVIEW_CONTEXT_LINES + 1).coerceAtMost(total)
+    } else if (total > MAX_PREVIEW_LINES) {
+        end = MAX_PREVIEW_LINES
+    }
+    if (start == 0 && end == total) {
+        return SlicedPreview(content, line, endLine, null, null, total)
+    }
+    if (end - start > MAX_PREVIEW_LINES) end = start + MAX_PREVIEW_LINES
+    val adjustedLine = line?.let { (it - start).coerceAtLeast(1) }
+    val adjustedEnd = endLine?.let { (it - start).coerceAtLeast(adjustedLine ?: 1) }
+    return SlicedPreview(
+        content = content.copy(content = lines.subList(start, end).joinToString("\n")),
+        line = adjustedLine,
+        endLine = adjustedEnd,
+        windowStart = start + 1,
+        windowEnd = end,
+        totalLines = total,
+    )
+}
 
 data class WorkspaceFilesUiState(
     val directory: String = "",
@@ -262,15 +317,26 @@ class WorkspaceFilesViewModel @Inject constructor(
                 .distinctUntilChanged()
                 .collect { connected ->
                     if (connected) {
-                        try {
-                            val capabilities = api.fileCapabilities(connection)
-                            _uiState.update { it.copy(capabilities = capabilities) }
-                        } catch (e: CancellationException) { throw e }
-                        catch (e: Exception) { Log.e(TAG, "Failed to load filesystem capabilities", e) }
+                        // Open the requested file/link first. Capabilities are
+                        // only UI hints and must never block the file preview:
+                        // a slow /file endpoint used to leave the screen
+                        // spinning forever before openLink() was called.
                         val link = initialLink
                         if (link != null) { initialLink = null; openLink(link) }
                         else if (requestedFile != null) open(requestedFile!!, requestedLine, requestedEndLine)
                         else loadDirectory(_uiState.value.currentPath)
+
+                        viewModelScope.launch {
+                            try {
+                                val capabilities = withTimeoutOrNull(10_000) {
+                                    api.fileCapabilities(connection)
+                                }
+                                if (capabilities != null) {
+                                    _uiState.update { it.copy(capabilities = capabilities) }
+                                }
+                            } catch (e: CancellationException) { throw e }
+                            catch (e: Exception) { Log.e(TAG, "Failed to load filesystem capabilities", e) }
+                        }
                     } else {
                         loadJob?.cancel()
                         _uiState.update { it.copy(isLoading = false, error = null) }
@@ -290,7 +356,13 @@ class WorkspaceFilesViewModel @Inject constructor(
                 it.copy(currentPath = relative, preview = null, isLoading = true, error = null, searchQuery = "", matches = emptyList(), gitStatuses = null)
             }
             try {
-                val entries = api.listDirectory(connection, path = relative, directory = directory)
+                val entries = withTimeoutOrNull(20_000) {
+                    api.listDirectory(connection, path = relative, directory = directory)
+                }
+                if (entries == null) {
+                    _uiState.update { it.copy(isLoading = false, error = "加载目录超时，请检查 SSH 连接") }
+                    return@launch
+                }
                 _uiState.update { it.copy(entries = entries, isLoading = false) }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
@@ -353,10 +425,33 @@ class WorkspaceFilesViewModel @Inject constructor(
             try {
                 val content = if (node.name.endsWith(".apk", ignoreCase = true)) {
                     FileContent("binary", "", mimeType = workspaceMime(node.name))
-                } else api.readFile(connection, node.path, directory)
+                } else withTimeoutOrNull(30_000) {
+                    api.readFile(connection, node.path, directory)
+                }
+                if (content == null) {
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            error = "打开文件超时（文件可能过大或 SSH 连接不稳定），请重试或下载",
+                        )
+                    }
+                    return@launch
+                }
+                val sliced = slicePreview(content, line, endLine)
                 _uiState.update {
-                    it.copy(preview = WorkspaceFilePreview(node, content, line, endLine,
-                        requiresDownload = node.name.endsWith(".apk", ignoreCase = true)), isLoading = false)
+                    it.copy(
+                        preview = WorkspaceFilePreview(
+                            node = node,
+                            content = sliced.content,
+                            line = sliced.line,
+                            endLine = sliced.endLine,
+                            requiresDownload = node.name.endsWith(".apk", ignoreCase = true),
+                            windowStartLine = sliced.windowStart,
+                            windowEndLine = sliced.windowEnd,
+                            totalLines = sliced.totalLines,
+                        ),
+                        isLoading = false,
+                    )
                 }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
@@ -376,6 +471,7 @@ class WorkspaceFilesViewModel @Inject constructor(
         val preview = _uiState.value.preview
         val base = preview?.node?.path?.let { serverFileRequest(it, directory).directory } ?: directory
         val path = resolveServerPath(link.path, base)
+        Log.d(TAG, "openLink href=$href directory=$directory base=$base resolved=$path")
         if (preview != null) {
             fileBackStack.addLast(Triple(preview.node, preview.line, preview.endLine))
             if (fileBackStack.size > 20) fileBackStack.removeFirst()

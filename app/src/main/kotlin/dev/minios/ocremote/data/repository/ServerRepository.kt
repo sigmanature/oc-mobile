@@ -7,10 +7,18 @@ import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import dev.minios.ocremote.data.api.OpenCodeApi
+import dev.minios.ocremote.data.api.ServerAuthenticationException
 import dev.minios.ocremote.data.api.ServerConnection
+import dev.minios.ocremote.data.api.ServerHealthHttpException
+import dev.minios.ocremote.data.security.CredentialCipher
+import dev.minios.ocremote.data.ssh.SshTunnelManager
+import dev.minios.ocremote.domain.model.CredentialMode
 import dev.minios.ocremote.domain.model.ServerConfig
 import dev.minios.ocremote.domain.model.ServerHealth
 import dev.minios.ocremote.data.sync.SyncServer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.map
@@ -214,7 +222,9 @@ internal fun upsertLocalServerConfig(
 class ServerRepository @Inject constructor(
     private val dataStore: DataStore<Preferences>,
     private val api: OpenCodeApi,
-    private val json: Json
+    private val json: Json,
+    private val credentialCipher: CredentialCipher,
+    private val sshTunnelManager: SshTunnelManager,
 ) {
     
     private val serversKey = stringPreferencesKey(SERVERS_KEY)
@@ -225,7 +235,7 @@ class ServerRepository @Inject constructor(
     val servers: Flow<List<ServerConfig>> = dataStore.data.map { preferences ->
         val serversJson = preferences[serversKey] ?: "[]"
         try {
-            json.decodeFromString<List<ServerConfig>>(serversJson)
+            decodeServers(serversJson)
         } catch (e: Exception) {
             Log.e(TAG, "Failed to decode servers", e)
             emptyList()
@@ -240,37 +250,42 @@ class ServerRepository @Inject constructor(
     /**
      * Add a new server
      */
+    suspend fun addServer(config: ServerConfig): ServerConfig {
+        val server = config.copy(
+            id = config.id.ifBlank { UUID.randomUUID().toString() },
+            url = config.url.trimEnd('/'),
+        )
+
+        dataStore.edit { preferences ->
+            preferences[serversKey] = encodeServers(readServers(preferences) + server)
+        }
+
+        return server
+    }
+
     suspend fun addServer(
         url: String,
         username: String = "opencode",
         password: String? = null,
         name: String? = null,
         autoConnect: Boolean = false
-    ): ServerConfig {
-        val server = ServerConfig(
-            id = UUID.randomUUID().toString(),
-            url = url.trimEnd('/'),
+    ): ServerConfig = addServer(
+        ServerConfig(
+            id = "",
+            url = url,
             username = username,
             password = password,
             name = name,
             autoConnect = autoConnect,
-            lastConnected = null,
-            isHealthy = false
-        )
-        
-        dataStore.edit { preferences ->
-            preferences[serversKey] = json.encodeToString(readServers(preferences) + server)
-        }
-        
-        return server
-    }
+        ),
+    )
     
     /**
      * Update a server
      */
     suspend fun updateServer(server: ServerConfig) {
         dataStore.edit { preferences ->
-            preferences[serversKey] = json.encodeToString(readServers(preferences).map {
+            preferences[serversKey] = encodeServers(readServers(preferences).map {
                 if (it.id == server.id) server else it
             })
         }
@@ -278,7 +293,7 @@ class ServerRepository @Inject constructor(
 
     suspend fun setAutoConnect(serverId: String, autoConnect: Boolean) {
         dataStore.edit { preferences ->
-            preferences[serversKey] = json.encodeToString(readServers(preferences).map { server ->
+            preferences[serversKey] = encodeServers(readServers(preferences).map { server ->
                 if (server.id == serverId) server.copy(autoConnect = autoConnect) else server
             })
         }
@@ -293,7 +308,7 @@ class ServerRepository @Inject constructor(
                 orderedServerIds = orderedServerIds,
             )
             if (reordered != current) {
-                preferences[serversKey] = json.encodeToString(reordered)
+                preferences[serversKey] = encodeServers(reordered)
             }
         }
     }
@@ -303,7 +318,7 @@ class ServerRepository @Inject constructor(
      */
     suspend fun deleteServer(serverId: String) {
         dataStore.edit { preferences ->
-            preferences[serversKey] = json.encodeToString(readServers(preferences).filter { it.id != serverId })
+            preferences[serversKey] = encodeServers(readServers(preferences).filter { it.id != serverId })
         }
     }
     
@@ -311,27 +326,86 @@ class ServerRepository @Inject constructor(
      * Check server health
      */
     suspend fun checkHealth(server: ServerConfig): Result<ServerHealth> {
-        return try {
-            val conn = ServerConnection.from(server.url, server.username, server.password)
-            val health = api.getHealth(conn)
-            
-            // Update server health status
-            val updatedServer = server.copy(
-                isHealthy = health.healthy,
-                lastConnected = System.currentTimeMillis()
+        // An SSH server is only reachable after its tunnel is up. Bring the
+        // tunnel up first, then perform a real GET /api/info so a 401 or an
+        // unreachable remote port is surfaced before the service starts.
+        val resolvedPassword = if (server.sshEnabled) {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    sshTunnelManager.ensure(server)
+                    sshTunnelManager.openCodePassword(server)
+                }
+            }.getOrElse { error ->
+                Log.e(TAG, "SSH tunnel/credential check failed", error)
+                return Result.failure(error)
+            }
+        } else {
+            server.password
+        }
+        var effectivePassword = resolvedPassword
+
+        suspend fun attempt(password: String?): ServerHealth? =
+            withTimeoutOrNull(15_000) {
+                api.getHealth(ServerConnection.from(server.url, server.username, password))
+            }
+
+        suspend fun persistSuccess(health: ServerHealth, password: String?) {
+            // Every screen builds its own ServerConnection from the navigation
+            // arguments. Persist the resolved password (encrypted by
+            // encodeServers) so session/chat requests authenticate too.
+            val shouldPersistPassword =
+                server.sshEnabled && server.credentialMode == CredentialMode.AUTO
+            updateServer(
+                server.copy(
+                    isHealthy = health.healthy,
+                    lastConnected = System.currentTimeMillis(),
+                    password = if (shouldPersistPassword) password else server.password,
+                ),
             )
-            updateServer(updatedServer)
-            
+        }
+
+        return try {
+            // A forwarded port whose remote side is filtered can otherwise
+            // keep the UI in "connecting" for a long time.
+            val health = attempt(effectivePassword)
+            if (health == null) {
+                updateServer(server.copy(isHealthy = false))
+                return Result.failure(ServerHealthHttpException(408))
+            }
+            persistSuccess(health, effectivePassword)
             Result.success(health)
+        } catch (e: ServerAuthenticationException) {
+            if (server.sshEnabled && server.credentialMode == CredentialMode.AUTO) {
+                // The generated OpenCode password can rotate. Refresh it once
+                // over the already-open SSH session and retry the request.
+                val refreshed = runCatching {
+                    withContext(Dispatchers.IO) {
+                        sshTunnelManager.ensure(server)
+                        sshTunnelManager.openCodePassword(server, forceRefresh = true)
+                    }
+                }.getOrNull()
+                if (!refreshed.isNullOrBlank() && refreshed != effectivePassword) {
+                    val retry = runCatching { attempt(refreshed) }.getOrNull()
+                    if (retry != null) {
+                        effectivePassword = refreshed
+                        persistSuccess(retry, refreshed)
+                        Log.i(TAG, "OpenCode credential refreshed after HTTP 401")
+                        return Result.success(retry)
+                    }
+                }
+            }
+            Log.e(TAG, "Server authentication failed", e)
+            updateServer(server.copy(isHealthy = false))
+            Result.failure(e)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Server health check failed", e)
-            
+
             // Mark as unhealthy
             val updatedServer = server.copy(isHealthy = false)
             updateServer(updatedServer)
-            
+
             Result.failure(e)
         }
     }
@@ -381,7 +455,7 @@ class ServerRepository @Inject constructor(
                 password = password,
                 defaultName = defaultName,
             )
-            preferences[serversKey] = json.encodeToString(servers)
+            preferences[serversKey] = encodeServers(servers)
             result = upsert
         }
         return result
@@ -393,7 +467,7 @@ class ServerRepository @Inject constructor(
         passwords: Map<String, String>,
     ): Map<String, String> {
         val result = mergeSyncServers(readServers(preferences), remote, passwords)
-        preferences[serversKey] = json.encodeToString(result.servers)
+        preferences[serversKey] = encodeServers(result.servers)
         return result.idMapping
     }
 
@@ -404,15 +478,34 @@ class ServerRepository @Inject constructor(
         passwordsAuthoritative: Boolean,
     ): Map<String, String> {
         val result = replaceSyncServers(readServers(preferences), remote, passwords, passwordsAuthoritative)
-        preferences[serversKey] = json.encodeToString(result.servers)
+        preferences[serversKey] = encodeServers(result.servers)
         return result.idMapping
     }
     
     // ============ Private ============
     
+    private fun decodeServers(encoded: String): List<ServerConfig> = runCatching {
+        json.decodeFromString<List<ServerConfig>>(encoded).map { server ->
+            server.copy(
+                password = credentialCipher.decrypt(server.password),
+                sshPassword = credentialCipher.decrypt(server.sshPassword),
+            )
+        }
+    }.getOrElse {
+        Log.e(TAG, "Failed to decode servers", it)
+        emptyList()
+    }
+
+    private fun encodeServers(servers: List<ServerConfig>): String = json.encodeToString(
+        servers.map { server ->
+            server.copy(
+                password = credentialCipher.encrypt(server.password),
+                sshPassword = credentialCipher.encrypt(server.sshPassword),
+            )
+        },
+    )
+
     private fun readServers(preferences: Preferences): List<ServerConfig> {
-        return preferences[serversKey]?.let { encoded ->
-            runCatching { json.decodeFromString<List<ServerConfig>>(encoded) }.getOrDefault(emptyList())
-        }.orEmpty()
+        return preferences[serversKey]?.let(::decodeServers).orEmpty()
     }
 }

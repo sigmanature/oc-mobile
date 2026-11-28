@@ -190,8 +190,13 @@ import kotlinx.serialization.json.intOrNull
 import kotlin.math.roundToInt
 import kotlin.math.abs
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.content.Intent
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import java.io.File
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -1590,6 +1595,59 @@ fun ChatScreen(
                         totalTokensAfter
                     )
                 )
+            }
+        }
+    }
+
+    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+
+    val cameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        val uri = pendingCameraUri
+        pendingCameraUri = null
+        if (!success || uri == null) return@rememberLauncherForActivityResult
+        coroutineScope.launch {
+            try {
+                val prepared = buildAttachmentFromUri(
+                    contentResolver = context.contentResolver,
+                    uri = uri,
+                    compressImages = compressImageAttachments,
+                    maxLongSidePx = imageAttachmentMaxLongSide,
+                    webpQuality = imageAttachmentWebpQuality,
+                ) ?: return@launch
+                attachments.add(prepared.attachment)
+                viewModel.addDraftAttachment(uri.toString())
+            } catch (e: Exception) {
+                Log.w("ChatScreen", "Failed to attach camera photo", e)
+            }
+        }
+    }
+
+    fun launchCamera() {
+        try {
+            val directory = File(context.cacheDir, "camera").apply { mkdirs() }
+            val file = File(directory, "photo_${System.currentTimeMillis()}.jpg")
+            val uri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                file,
+            )
+            pendingCameraUri = uri
+            cameraLauncher.launch(uri)
+        } catch (e: Exception) {
+            Log.w("ChatScreen", "Failed to launch camera", e)
+        }
+    }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            launchCamera()
+        } else {
+            coroutineScope.launch {
+                snackbarHostState.showSnackbar("需要相机权限才能拍照")
             }
         }
     }
@@ -3317,6 +3375,23 @@ fun ChatScreen(
                             text = stringResource(R.string.chat_attach_title),
                             style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
                             modifier = Modifier.padding(start = 4.dp, bottom = 8.dp),
+                        )
+                        AttachmentSourceCard(
+                            icon = Lucide.Camera,
+                            title = "拍照",
+                            description = "打开相机拍摄并上传",
+                            onClick = {
+                                showAttachmentOptions = false
+                                if (ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.CAMERA,
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                ) {
+                                    launchCamera()
+                                } else {
+                                    cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                }
+                            },
                         )
                         AttachmentSourceCard(
                             icon = Lucide.Image,

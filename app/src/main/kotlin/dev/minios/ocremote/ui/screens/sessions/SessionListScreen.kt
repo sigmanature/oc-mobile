@@ -1,5 +1,6 @@
 package dev.minios.ocremote.ui.screens.sessions
 import dev.minios.ocremote.ui.components.readableContentWidth
+import dev.minios.ocremote.ui.components.SessionTabsButton
 import dev.minios.ocremote.ui.components.AppDropdownMenu as DropdownMenu
 import dev.minios.ocremote.ui.components.AppDropdownMenuItem as DropdownMenuItem
 
@@ -194,6 +195,9 @@ fun SessionListScreen(
     isServerConnected: Boolean = true,
     isServerConnecting: Boolean = false,
     onConnectServer: () -> Unit = {},
+    openTabCount: Int = 0,
+    onOpenTabs: () -> Unit = {},
+    showTabsButton: Boolean = false,
     viewModel: SessionListViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
@@ -320,6 +324,9 @@ fun SessionListScreen(
                         }
                     },
                     actions = {
+                        if (showTabsButton && openTabCount > 0) {
+                            SessionTabsButton(openTabCount, onOpenTabs)
+                        }
                         IconButton(onClick = { viewModel.setGroupSessionsByProject(!groupByProject) }) {
                              Icon(
                                  imageVector = if (groupByProject) Lucide.List else Lucide.Folder,
@@ -509,6 +516,9 @@ fun SessionListScreen(
                                 .sortedWith(
                                     compareByDescending<Pair<ProjectSessionGroup, SessionItem>> { (_, item) -> item.isFavorite }
                                         .thenBy { (_, item) -> item.favoriteIndex ?: Int.MAX_VALUE }
+                                        .thenByDescending { (group, _) ->
+                                            group.directory == uiState.preferredDirectory
+                                        }
                                         .thenByDescending { (_, item) -> item.session.time.updated }
                                 )
                             items(recentSessions, key = { (_, item) -> item.session.id }) { (group, item) ->

@@ -23,6 +23,7 @@ import dev.minios.ocremote.data.repository.normalizeServerUrl
 import dev.minios.ocremote.data.repository.SettingsRepository
 import dev.minios.ocremote.data.repository.DiagnosticLogRepository
 import dev.minios.ocremote.data.repository.EventReducer
+import dev.minios.ocremote.data.ssh.OpenCodeCredentialException
 import dev.minios.ocremote.data.update.UpdateRepository
 import dev.minios.ocremote.data.update.UpdateState
 import dev.minios.ocremote.data.update.AvailableUpdate
@@ -353,41 +354,32 @@ class HomeViewModel @Inject constructor(
         _uiState.update { it.copy(showAddServerDialog = false, editingServer = null) }
     }
 
-    fun saveServer(
-        name: String,
-        url: String,
-        username: String,
-        password: String,
-        autoConnect: Boolean
-    ) {
+    fun saveServer(config: ServerConfig) {
         viewModelScope.launch {
             val editingServer = _uiState.value.editingServer
-            
+
             if (editingServer != null) {
-                val updatedServer = editingServer.copy(
-                    name = name,
-                    url = url,
-                    username = username,
-                    password = password,
-                    autoConnect = autoConnect
-                )
+                val updatedServer = config.copy(id = editingServer.id)
                 serverRepository.updateServer(updatedServer)
-                if (
+                val endpointChanged =
                     normalizeServerUrl(editingServer.url) != normalizeServerUrl(updatedServer.url) ||
-                    editingServer.username != updatedServer.username
-                ) {
+                        editingServer.username != updatedServer.username ||
+                        editingServer.sshEnabled != updatedServer.sshEnabled ||
+                        editingServer.remotePlatform != updatedServer.remotePlatform ||
+                        editingServer.sshHost != updatedServer.sshHost ||
+                        editingServer.sshPort != updatedServer.sshPort ||
+                        editingServer.sshUsername != updatedServer.sshUsername ||
+                        editingServer.sshRemoteHost != updatedServer.sshRemoteHost ||
+                        editingServer.sshRemotePort != updatedServer.sshRemotePort ||
+                        editingServer.sshLocalPort != updatedServer.sshLocalPort
+                if (endpointChanged) {
+                    disconnectFromServer(editingServer.id)
                     eventReducer.clearForServer(editingServer.id)
                 }
             } else {
-                serverRepository.addServer(
-                    url = url,
-                    username = username,
-                    password = password,
-                    name = name,
-                    autoConnect = autoConnect
-                )
+                serverRepository.addServer(config)
             }
-            
+
             hideServerDialog()
         }
     }
@@ -440,9 +432,22 @@ class HomeViewModel @Inject constructor(
                 if (healthResult.getOrNull()?.healthy != true) {
                     val error = healthResult.exceptionOrNull()
                     val message = when (error) {
-                        is ServerAuthenticationException -> s(R.string.home_server_auth_failed)
+                        is ServerAuthenticationException -> if (server.sshEnabled) {
+                            "opencode 身份验证失败：请填写上方的 opencode 密码（server password / pair token），不是 SSH 密码"
+                        } else {
+                            s(R.string.home_server_auth_failed)
+                        }
                         is ServerHealthHttpException -> s(R.string.home_server_health_http_error, error.statusCode)
-                        else -> s(R.string.home_server_not_responding)
+                        is OpenCodeCredentialException -> error.message ?: "无法自动获取 opencode 密码"
+                        else -> if (server.sshEnabled) {
+                            if (error is com.jcraft.jsch.JSchException) {
+                                "SSH 隧道失败：${error.message ?: "未知错误"}"
+                            } else {
+                                "SSH 隧道已建立，但 opencode 不可达：${error?.message ?: "未知错误"}"
+                            }
+                        } else {
+                            s(R.string.home_server_not_responding)
+                        }
                     }
                     _uiState.update {
                         it.copy(
