@@ -40,6 +40,7 @@ import dev.minios.ocremote.domain.model.Part
 import dev.minios.ocremote.domain.model.ServerConfig
 import dev.minios.ocremote.domain.model.Session
 import dev.minios.ocremote.domain.model.SseEvent
+import dev.minios.ocremote.ui.mini.MiniWindowController
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -146,6 +147,9 @@ class OpenCodeConnectionService : Service() {
     @Inject
     lateinit var sshTunnelManager: SshTunnelManager
 
+    @Inject
+    lateinit var miniWindowController: MiniWindowController
+
     private val binder = LocalBinder()
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val reconnectPolicy = ReconnectPolicy()
@@ -214,6 +218,7 @@ class OpenCodeConnectionService : Service() {
         notificationManager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
         connectivityManager = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
         createNotificationChannels()
+        miniWindowController.attach(this)
 
         val wakeFilter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_ON)
@@ -311,6 +316,7 @@ class OpenCodeConnectionService : Service() {
     }
 
     override fun onDestroy() {
+        miniWindowController.detach()
         serverConnectionStateRepository.updateConnectedServerIds(emptySet())
         unregisterReceiver(wakeReceiver)
         connectivityManager.unregisterNetworkCallback(networkCallback)

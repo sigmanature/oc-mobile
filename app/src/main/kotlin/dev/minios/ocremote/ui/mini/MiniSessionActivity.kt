@@ -68,9 +68,6 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 private const val TAG = "MiniSession"
-private val DoneGreen = Color(0xFF34C759)
-private val ErrorRed = Color(0xFFFF3B30)
-private val WaitingAmber = Color(0xFFFFB300)
 
 /**
  * A tiny PiP window that mirrors the live state of one chat session.
@@ -287,19 +284,8 @@ private fun MiniSessionContent(
     onOpen: () -> Unit,
 ) {
     val isBusy = state.isBusy
-    val statusLabel = when {
-        state.waiting -> stringResource(R.string.mini_status_waiting)
-        state.phase == MiniSessionPhase.Retrying -> stringResource(R.string.mini_status_retrying)
-        isBusy -> stringResource(R.string.mini_status_running)
-        state.phase == MiniSessionPhase.Failed -> stringResource(R.string.mini_status_failed)
-        else -> stringResource(R.string.mini_status_idle)
-    }
-    val statusColor = when {
-        state.waiting -> WaitingAmber
-        state.phase == MiniSessionPhase.Retrying || state.phase == MiniSessionPhase.Failed -> ErrorRed
-        isBusy -> DoneGreen
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
+    val statusLabel = miniStatusLabel(state)
+    val statusColor = miniStatusColor(state)
 
     var activeFlash by remember { mutableStateOf<MiniFlash?>(null) }
     val glow = remember { Animatable(0f) }
@@ -324,13 +310,13 @@ private fun MiniSessionContent(
     }
 
     val flashColor = when (activeFlash) {
-        MiniFlash.Done -> DoneGreen
-        MiniFlash.Error -> ErrorRed
+        MiniFlash.Done -> MiniDoneGreen
+        MiniFlash.Error -> MiniErrorRed
         null -> Color.Transparent
     }
     val shape = RoundedCornerShape(if (inPip) 18.dp else 0.dp)
     val elapsed = if (isBusy) {
-        state.startedAt?.let { formatElapsed((now - it).coerceAtLeast(0L)) }
+        state.startedAt?.let { formatMiniElapsed((now - it).coerceAtLeast(0L)) }
     } else {
         null
     }
@@ -392,13 +378,7 @@ private fun MiniSessionContent(
             )
 
             Text(
-                text = when {
-                    state.waiting -> stringResource(R.string.mini_waiting_hint)
-                    state.toolName != null -> toolLine(state.toolName, state.toolTitle)
-                    isBusy -> state.text?.take(140) ?: stringResource(R.string.mini_thinking)
-                    state.error != null -> state.error
-                    else -> stringResource(R.string.mini_idle_hint)
-                },
+                text = miniDetailText(state),
                 fontSize = 11.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = if (inPip) 2 else 4,
@@ -411,8 +391,8 @@ private fun MiniSessionContent(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(top = 1.dp),
-                        color = DoneGreen,
-                        trackColor = DoneGreen.copy(alpha = 0.18f),
+                        color = MiniDoneGreen,
+                        trackColor = MiniDoneGreen.copy(alpha = 0.18f),
                     )
                 }
             } else {
@@ -434,21 +414,5 @@ private fun MiniSessionContent(
                 }
             }
         }
-    }
-}
-
-private fun toolLine(name: String, title: String?): String {
-    return if (title.isNullOrBlank()) name else "$name · $title"
-}
-
-private fun formatElapsed(millis: Long): String {
-    val totalSeconds = millis / 1000
-    val minutes = totalSeconds / 60
-    val seconds = totalSeconds % 60
-    return if (minutes >= 60) {
-        val hours = minutes / 60
-        "%d:%02d:%02d".format(hours, minutes % 60, seconds)
-    } else {
-        "%02d:%02d".format(minutes, seconds)
     }
 }

@@ -49,6 +49,8 @@ import dev.minios.ocremote.domain.model.ServerConfig
 import dev.minios.ocremote.domain.model.Session
 import dev.minios.ocremote.domain.model.SessionCategory
 import dev.minios.ocremote.ui.mini.MiniSessionActivity
+import dev.minios.ocremote.ui.mini.MiniWindowShowResult
+import dev.minios.ocremote.ui.mini.miniWindowController
 import dev.minios.ocremote.ui.screens.chat.ChatScreen
 import dev.minios.ocremote.ui.screens.files.WorkspaceFilesScreen
 import dev.minios.ocremote.ui.screens.home.HomeScreen
@@ -1086,11 +1088,25 @@ fun NavGraph(
                     )
                 },
                 onOpenMiniWindow = {
-                    val intent = Intent(context, MiniSessionActivity::class.java).apply {
-                        putExtra(OpenCodeConnectionService.EXTRA_SERVER_ID, serverId)
-                        putExtra(OpenCodeConnectionService.EXTRA_SESSION_ID, sessionId)
+                    val startPip = {
+                        val intent = Intent(context, MiniSessionActivity::class.java).apply {
+                            putExtra(OpenCodeConnectionService.EXTRA_SERVER_ID, serverId)
+                            putExtra(OpenCodeConnectionService.EXTRA_SESSION_ID, sessionId)
+                        }
+                        context.startActivity(intent)
                     }
-                    context.startActivity(intent)
+                    when (context.miniWindowController().show(serverId, sessionId)) {
+                        MiniWindowShowResult.Shown -> Unit
+                        MiniWindowShowResult.NeedsPermission -> {
+                            android.widget.Toast.makeText(
+                                context,
+                                context.getString(R.string.mini_overlay_permission_needed),
+                                android.widget.Toast.LENGTH_LONG,
+                            ).show()
+                            startPip()
+                        }
+                        MiniWindowShowResult.NotAttached -> startPip()
+                    }
                 },
                 onOpenServerFile = { directory, href ->
                     val authPassword = sharePickerServers.firstOrNull { it.id == serverId }?.password ?: password
