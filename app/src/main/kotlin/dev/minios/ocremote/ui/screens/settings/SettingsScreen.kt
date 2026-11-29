@@ -51,9 +51,13 @@ import dev.minios.ocremote.ui.components.SessionCategoryColorKeys
 import dev.minios.ocremote.ui.components.SessionCategoryIconKeys
 import dev.minios.ocremote.ui.components.sessionCategoryColor
 import dev.minios.ocremote.ui.components.sessionCategoryIcon
+import dev.minios.ocremote.ui.mini.ShizukuShell
+import dev.minios.ocremote.ui.mini.ShizukuStatus
 import dev.minios.ocremote.ui.mini.openOverlayPermissionSettings
 import dev.minios.ocremote.data.repository.SyncStatus
 import androidx.compose.ui.platform.LocalContext
+import rikka.shizuku.Shizuku
+import android.widget.Toast
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -70,6 +74,21 @@ fun SettingsScreen(
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
     val context = LocalContext.current
+    var shizukuTick by remember { mutableIntStateOf(0) }
+    val shizukuStatus = remember(shizukuTick) { ShizukuShell.status(context) }
+    DisposableEffect(Unit) {
+        val permissionListener = Shizuku.OnRequestPermissionResultListener { _, _ -> shizukuTick++ }
+        val receivedListener = Shizuku.OnBinderReceivedListener { shizukuTick++ }
+        val deadListener = Shizuku.OnBinderDeadListener { shizukuTick++ }
+        runCatching { Shizuku.addRequestPermissionResultListener(permissionListener) }
+        runCatching { Shizuku.addBinderReceivedListener(receivedListener) }
+        runCatching { Shizuku.addBinderDeadListener(deadListener) }
+        onDispose {
+            runCatching { Shizuku.removeRequestPermissionResultListener(permissionListener) }
+            runCatching { Shizuku.removeBinderReceivedListener(receivedListener) }
+            runCatching { Shizuku.removeBinderDeadListener(deadListener) }
+        }
+    }
     val currentLanguage by viewModel.appLanguage.collectAsState()
     val currentTheme by viewModel.appTheme.collectAsState()
     val dynamicColor by viewModel.dynamicColor.collectAsState()
@@ -211,6 +230,40 @@ fun SettingsScreen(
                 supportingContent = { Text(stringResource(R.string.mini_overlay_permission_desc)) },
                 leadingContent = { Icon(Lucide.PictureInPicture2, contentDescription = null) },
                 modifier = Modifier.clickable { openOverlayPermissionSettings(context) },
+            )
+
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.mini_shizuku_title)) },
+                supportingContent = { Text(shizukuStatusText(shizukuStatus)) },
+                leadingContent = { Icon(Lucide.Terminal, contentDescription = null) },
+                modifier = Modifier.clickable {
+                    val currentStatus = ShizukuShell.status(context)
+                    shizukuTick++
+                    when (currentStatus) {
+                        ShizukuStatus.NotInstalled -> {
+                            Toast.makeText(
+                                context,
+                                context.getString(R.string.mini_shizuku_status_not_installed),
+                                Toast.LENGTH_LONG,
+                            ).show()
+                            ShizukuShell.openShizukuDownload(context)
+                        }
+                        ShizukuStatus.NotRunning -> ShizukuShell.openShizukuApp(context)
+                        ShizukuStatus.NoPermission -> {
+                            ShizukuShell.requestPermission()
+                            Toast.makeText(
+                                context,
+                                context.getString(R.string.mini_shizuku_request_sent),
+                                Toast.LENGTH_LONG,
+                            ).show()
+                        }
+                        ShizukuStatus.Ready -> Toast.makeText(
+                            context,
+                            context.getString(R.string.mini_shizuku_status_ready),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                },
             )
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
@@ -1786,4 +1839,12 @@ private fun getImageMaxSideDisplayName(px: Int): String {
         return stringResource(R.string.settings_compress_images_max_side_keep_original)
     }
     return stringResource(R.string.settings_compress_images_max_side_value, px)
+}
+
+@Composable
+private fun shizukuStatusText(status: ShizukuStatus): String = when (status) {
+    ShizukuStatus.NotInstalled -> stringResource(R.string.mini_shizuku_status_not_installed)
+    ShizukuStatus.NotRunning -> stringResource(R.string.mini_shizuku_status_not_running)
+    ShizukuStatus.NoPermission -> stringResource(R.string.mini_shizuku_status_no_permission)
+    ShizukuStatus.Ready -> stringResource(R.string.mini_shizuku_status_ready)
 }

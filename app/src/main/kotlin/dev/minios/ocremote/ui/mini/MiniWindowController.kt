@@ -20,6 +20,7 @@ import dev.minios.ocremote.data.repository.ServerRepository
 import dev.minios.ocremote.domain.model.ServerConfig
 import dev.minios.ocremote.logging.AppLogger as Log
 import dev.minios.ocremote.service.OpenCodeConnectionService
+import rikka.shizuku.Shizuku
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -59,6 +60,23 @@ class MiniWindowController @Inject constructor(
     private var activeServerId: String = ""
     private var activeSessionId: String = ""
     private var activeConfig: ServerConfig? = null
+    private var freeformLaunched = false
+    private var pendingSmallWindow = false
+
+    init {
+        runCatching {
+            Shizuku.addRequestPermissionResultListener { _, grantResult ->
+                if (pendingSmallWindow &&
+                    grantResult == android.content.pm.PackageManager.PERMISSION_GRANTED
+                ) {
+                    pendingSmallWindow = false
+                    mainHandler.post { openInSystemSmallWindow() }
+                } else if (grantResult != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                    pendingSmallWindow = false
+                }
+            }
+        }
+    }
 
     fun attach(context: Context) {
         host.attach(context)
@@ -67,6 +85,22 @@ class MiniWindowController @Inject constructor(
     fun detach() {
         host.detach()
         activeConfig = null
+        freeformLaunched = false
+        pendingSmallWindow = false
+    }
+
+    /**
+     * Called by MainActivity.onDestroy when the freeform window is closed, so
+     * the compact status card can return without the user reopening the chat.
+     */
+    fun onFreeformActivityDestroyed() {
+        if (!freeformLaunched) return
+        freeformLaunched = false
+        mainHandler.postDelayed({
+            if (activeSessionId.isNotBlank() && host.isAttached() && !host.isVisible()) {
+                host.show()
+            }
+        }, 300L)
     }
 
     fun canDrawOverlays(): Boolean = Settings.canDrawOverlays(appContext)
@@ -103,6 +137,7 @@ class MiniWindowController @Inject constructor(
         val serverId = activeServerId
         val sessionId = activeSessionId
         val config = activeConfig
+        freeformLaunched = false
 
         val intent = Intent(appContext, MainActivity::class.java).apply {
             action = OpenCodeConnectionService.ACTION_OPEN_SESSION
@@ -137,7 +172,10 @@ class MiniWindowController @Inject constructor(
                 "system small window: running=${ShizukuShell.isRunning()} permission=${ShizukuShell.hasPermission()}",
             )
             when (val result = SystemSmallWindowLauncher.launch(appContext, serverId, sessionId)) {
-                SmallWindowLaunchResult.Success -> hide()
+                SmallWindowLaunchResult.Success -> {
+                    freeformLaunched = true
+                    hide()
+                }
                 SmallWindowLaunchResult.NotRunning -> {
                     Toast.makeText(
                         appContext,
@@ -146,6 +184,7 @@ class MiniWindowController @Inject constructor(
                     ).show()
                 }
                 SmallWindowLaunchResult.NoPermission -> {
+                    pendingSmallWindow = true
                     ShizukuShell.requestPermission()
                     Toast.makeText(
                         appContext,

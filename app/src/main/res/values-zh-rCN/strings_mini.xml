@@ -7,6 +7,12 @@
     <string name="mini_shizuku_not_running">Shizuku 未运行，请先启动它。</string>
     <string name="mini_shizuku_no_permission">请先授予 OC Mobile Shizuku 权限。</string>
     <string name="mini_shizuku_failed">无法打开系统小窗：%1$s</string>
+    <string name="mini_shizuku_title">系统小窗（Shizuku）</string>
+    <string name="mini_shizuku_status_not_installed">未安装 Shizuku，点按打开官网</string>
+    <string name="mini_shizuku_status_not_running">Shizuku 未运行，点按打开</string>
+    <string name="mini_shizuku_status_no_permission">未授权，点按授权</string>
+    <string name="mini_shizuku_status_ready">已授权</string>
+    <string name="mini_shizuku_request_sent">请在 Shizuku 弹窗中允许 OC Mobile</string>
     <string name="mini_close">关闭</string>
     <string name="mini_collapse">收起</string>
     <string name="mini_overlay_permission_needed">悬浮窗权限未开启，已使用 PiP。授予“显示在其他应用上层”后可使用可放大悬浮窗。</string>

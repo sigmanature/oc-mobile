@@ -7,6 +7,12 @@
     <string name="mini_shizuku_not_running">Shizuku is not running; start it first.</string>
     <string name="mini_shizuku_no_permission">Grant Shizuku permission to OC Mobile first.</string>
     <string name="mini_shizuku_failed">Unable to open the system small window: %1$s</string>
+    <string name="mini_shizuku_title">System small window (Shizuku)</string>
+    <string name="mini_shizuku_status_not_installed">Shizuku is not installed; tap to open its website</string>
+    <string name="mini_shizuku_status_not_running">Shizuku is not running; tap to open it</string>
+    <string name="mini_shizuku_status_no_permission">Permission not granted; tap to authorize</string>
+    <string name="mini_shizuku_status_ready">Authorized</string>
+    <string name="mini_shizuku_request_sent">Allow OC Mobile in the Shizuku dialog</string>
     <string name="mini_close">Close</string>
     <string name="mini_collapse">Collapse</string>
     <string name="mini_overlay_permission_needed">Floating-window permission is off; using Picture-in-Picture. Grant “Display over other apps” to use the resizable window.</string>

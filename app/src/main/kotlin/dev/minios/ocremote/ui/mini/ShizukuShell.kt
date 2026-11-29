@@ -15,7 +15,26 @@ sealed interface ShizukuCommandResult {
     data class Failure(val error: Throwable) : ShizukuCommandResult
 }
 
+enum class ShizukuStatus {
+    NotInstalled,
+    NotRunning,
+    NoPermission,
+    Ready,
+}
+
+private const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
+
 object ShizukuShell {
+    fun status(context: Context): ShizukuStatus {
+        val installed = runCatching {
+            context.packageManager.getPackageInfo(SHIZUKU_PACKAGE, 0)
+        }.isSuccess
+        if (!installed) return ShizukuStatus.NotInstalled
+        if (!isRunning()) return ShizukuStatus.NotRunning
+        if (!hasPermission()) return ShizukuStatus.NoPermission
+        return ShizukuStatus.Ready
+    }
+
     fun isRunning(): Boolean = runCatching { Shizuku.pingBinder() }.getOrDefault(false)
 
     fun hasPermission(): Boolean {
@@ -32,9 +51,17 @@ object ShizukuShell {
 
     fun openShizukuApp(context: Context) {
         val intent = context.packageManager
-            .getLaunchIntentForPackage("moe.shizuku.privileged.api")
+            .getLaunchIntentForPackage(SHIZUKU_PACKAGE)
             ?.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
         runCatching { intent?.let(context::startActivity) }
+    }
+
+    fun openShizukuDownload(context: Context) {
+        val intent = android.content.Intent(
+            android.content.Intent.ACTION_VIEW,
+            android.net.Uri.parse("https://shizuku.rikka.app/"),
+        ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { context.startActivity(intent) }
     }
 
     fun runCommand(command: String): ShizukuCommandResult {

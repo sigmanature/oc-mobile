@@ -32,6 +32,7 @@ import dev.minios.ocremote.data.repository.ServerRepository
 import dev.minios.ocremote.data.repository.EventReducer
 import dev.minios.ocremote.domain.model.ServerConfig
 import dev.minios.ocremote.service.OpenCodeConnectionService
+import dev.minios.ocremote.ui.mini.MiniWindowController
 import dev.minios.ocremote.ui.navigation.NavGraph
 import dev.minios.ocremote.ui.theme.OpenCodeTheme
 import dagger.hilt.android.AndroidEntryPoint
@@ -98,6 +99,9 @@ class MainActivity : ComponentActivity() {
 
     @Inject
     lateinit var updateRepository: dev.minios.ocremote.data.update.UpdateRepository
+
+    @Inject
+    lateinit var miniWindowController: MiniWindowController
 
     private var updateCheckJob: kotlinx.coroutines.Job? = null
     
@@ -249,6 +253,10 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        if (isInMultiWindowMode && !isChangingConfigurations) {
+            // The freeform window was closed; let the overlay status card return.
+            miniWindowController.onFreeformActivityDestroyed()
+        }
         unregisterReceiver(appExitReceiver)
         super.onDestroy()
     }
