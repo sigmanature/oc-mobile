@@ -2,6 +2,8 @@ package dev.minios.ocremote.ui.mini
 
 import android.content.Context
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
@@ -43,6 +45,7 @@ class MiniWindowController @Inject constructor(
     private val api: OpenCodeApi,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val mainHandler = Handler(Looper.getMainLooper())
     private val host = MiniWindowHost(
         monitor = monitor,
         onStop = ::stopActiveSession,
@@ -111,8 +114,14 @@ class MiniWindowController @Inject constructor(
             putExtra(OpenCodeConnectionService.EXTRA_SERVER_NAME, config?.displayName.orEmpty())
             putExtra(OpenCodeConnectionService.EXTRA_SESSION_ID, sessionId)
         }
-        runCatching { appContext.startActivity(intent) }
-            .onFailure { Log.w("MiniWindow", "Unable to open chat", it) }
+        // Removing the overlay during its own touch-up can leak the event to
+        // the app underneath (launcher), which then steals the foreground back
+        // after MainActivity starts. Let the gesture finish first.
+        mainHandler.postDelayed({
+            hide()
+            runCatching { appContext.startActivity(intent) }
+                .onFailure { Log.w("MiniWindow", "Unable to open chat", it) }
+        }, 80L)
     }
 
     private fun stopActiveSession() {
