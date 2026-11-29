@@ -2091,7 +2091,10 @@ fun ChatScreen(
                 },
                 actions = {
                     IconButton(
-                        onClick = onOpenMiniWindow,
+                        onClick = {
+                            keyboardController?.hide()
+                            onOpenMiniWindow()
+                        },
                         enabled = uiState.sessionLoaded,
                     ) {
                         Icon(

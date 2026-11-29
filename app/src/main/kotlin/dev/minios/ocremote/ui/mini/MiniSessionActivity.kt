@@ -38,7 +38,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,6 +50,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import dagger.hilt.android.AndroidEntryPoint
 import dev.minios.ocremote.MainActivity
@@ -59,13 +60,7 @@ import dev.minios.ocremote.data.api.OpenCodeApi
 import dev.minios.ocremote.data.api.ServerConnection
 import dev.minios.ocremote.data.repository.EventReducer
 import dev.minios.ocremote.data.repository.ServerRepository
-import dev.minios.ocremote.domain.model.Message
-import dev.minios.ocremote.domain.model.Part
-import dev.minios.ocremote.domain.model.PendingInteraction
 import dev.minios.ocremote.domain.model.ServerConfig
-import dev.minios.ocremote.domain.model.Session
-import dev.minios.ocremote.domain.model.SessionStatus
-import dev.minios.ocremote.domain.model.ToolState
 import dev.minios.ocremote.service.OpenCodeConnectionService
 import dev.minios.ocremote.ui.theme.OpenCodeTheme
 import kotlinx.coroutines.delay
@@ -76,8 +71,6 @@ private const val TAG = "MiniSession"
 private val DoneGreen = Color(0xFF34C759)
 private val ErrorRed = Color(0xFFFF3B30)
 private val WaitingAmber = Color(0xFFFFB300)
-
-private enum class FlashKind { Done, Error }
 
 /**
  * A tiny PiP window that mirrors the live state of one chat session.
@@ -90,6 +83,7 @@ private enum class FlashKind { Done, Error }
 class MiniSessionActivity : ComponentActivity() {
 
     @Inject lateinit var eventReducer: EventReducer
+    @Inject lateinit var monitor: MiniSessionMonitor
     @Inject lateinit var serverRepository: ServerRepository
     @Inject lateinit var api: OpenCodeApi
 
@@ -97,7 +91,6 @@ class MiniSessionActivity : ComponentActivity() {
     private var sessionId: String = ""
     private var serverConfig: ServerConfig? = null
     private var pipEntered = false
-    private var wasInPip = false
     private var inPip by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -109,23 +102,15 @@ class MiniSessionActivity : ComponentActivity() {
             finish()
             return
         }
+        monitor.select(serverId, sessionId)
 
         setContent {
-            val sessions by eventReducer.sessions.collectAsState()
-            val statuses by eventReducer.sessionStatuses.collectAsState()
-            val messages by eventReducer.messages.collectAsState()
-            val parts by eventReducer.parts.collectAsState()
-            val pending by eventReducer.pendingInteractions.collectAsState()
+            val state by monitor.state.collectAsState()
 
             OpenCodeTheme {
                 MiniSessionContent(
-                    sessionId = sessionId,
+                    state = state,
                     inPip = inPip,
-                    sessions = sessions,
-                    statuses = statuses,
-                    messages = messages,
-                    parts = parts,
-                    pending = pending,
                     onStop = ::stopSession,
                     onOpen = ::openChat,
                 )
@@ -141,27 +126,66 @@ class MiniSessionActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
 
-        // The activity was expanded from PiP (double tap or the system
-        // fullscreen button). Go straight to the conversation instead of
-        // showing the full-screen mini layout and asking for another tap.
-        // Closing the PiP window never resumes the activity, so it does not
-        // trigger this path.
-        if (wasInPip && !isInPictureInPictureMode && !isFinishing) {
-            Log.d(TAG, "PiP expanded, opening chat")
-            wasInPip = false
-            openChat()
-            return
-        }
-
         if (!pipEntered && !isInPictureInPictureMode) {
             pipEntered = true
             updatePipParams()
             // Entering during onResume can be ignored while the activity is
-            // still drawing (especially when the IME is open). Wait for the
-            // first frame, then shrink.
+            // still drawing (especially when the IME is open). Hide the IME,
+            // wait for the first frame, then retry if the system says no.
+            hideIme()
             window.decorView.postDelayed({
-                if (!isFinishing && !isInPictureInPictureMode) enterPip()
+                tryEnterPip(attempt = 0)
             }, 250L)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+
+        val nextServerId = intent.getStringExtra(OpenCodeConnectionService.EXTRA_SERVER_ID).orEmpty()
+        val nextSessionId = intent.getStringExtra(OpenCodeConnectionService.EXTRA_SESSION_ID).orEmpty()
+        if (nextSessionId.isBlank()) {
+            finish()
+            return
+        }
+
+        // singleTask reuses this Activity after PiP is closed; reset the
+        // one-shot entry guard and point the shared monitor at the new session.
+        serverId = nextServerId
+        sessionId = nextSessionId
+        monitor.select(serverId, sessionId)
+        pipEntered = false
+        updatePipParams()
+        lifecycleScope.launch {
+            serverConfig = serverRepository.getServer(serverId)
+            updatePipParams()
+        }
+
+        if (!isInPictureInPictureMode) {
+            hideIme()
+            window.decorView.postDelayed({ tryEnterPip(attempt = 0) }, 150L)
+        }
+    }
+
+    private fun hideIme() {
+        runCatching {
+            WindowCompat.getInsetsController(window, window.decorView)
+                .hide(WindowInsetsCompat.Type.ime())
+        }
+    }
+
+    private fun tryEnterPip(attempt: Int) {
+        if (isFinishing || isDestroyed || isInPictureInPictureMode) return
+        hideIme()
+        if (enterPip()) {
+            Log.d(TAG, "PiP entry accepted (attempt ${attempt + 1})")
+            return
+        }
+        if (attempt < 3) {
+            window.decorView.postDelayed({ tryEnterPip(attempt + 1) }, 300L)
+        } else {
+            Log.w(TAG, "Unable to enter PiP after retries")
         }
     }
 
@@ -171,7 +195,6 @@ class MiniSessionActivity : ComponentActivity() {
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         Log.d(TAG, "PiP mode changed: inPip=$isInPictureInPictureMode")
-        if (isInPictureInPictureMode) wasInPip = true
         inPip = isInPictureInPictureMode
     }
 
@@ -192,10 +215,11 @@ class MiniSessionActivity : ComponentActivity() {
             .onFailure { Log.w(TAG, "Unable to update PiP params", it) }
     }
 
-    private fun enterPip() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || isInPictureInPictureMode) return
-        runCatching { enterPictureInPictureMode(buildPipParams()) }
+    private fun enterPip(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || isInPictureInPictureMode) return false
+        return runCatching { enterPictureInPictureMode(buildPipParams()) }
             .onFailure { Log.w(TAG, "Unable to enter PiP", it) }
+            .getOrDefault(false)
     }
 
     private fun stopRemoteAction(): RemoteAction {
@@ -257,118 +281,67 @@ class MiniSessionActivity : ComponentActivity() {
 
 @Composable
 private fun MiniSessionContent(
-    sessionId: String,
+    state: MiniSessionUiState,
     inPip: Boolean,
-    sessions: List<Session>,
-    statuses: Map<String, SessionStatus>,
-    messages: Map<String, List<Message>>,
-    parts: Map<String, List<Part>>,
-    pending: List<PendingInteraction>,
     onStop: () -> Unit,
     onOpen: () -> Unit,
 ) {
-    val session = remember(sessions, sessionId) { sessions.firstOrNull { it.id == sessionId } }
-    val status = statuses[sessionId]
-    val isBusy = status is SessionStatus.Busy || status is SessionStatus.Retry
-    val waiting = pending.any { it.sessionId == sessionId }
-    val error = remember(messages, sessionId) {
-        messages[sessionId]
-            .orEmpty()
-            .asReversed()
-            .firstOrNull { it is Message.Assistant }
-            ?.let { it as Message.Assistant }
-            ?.error
-    }
-    val sessionParts = remember(messages, parts, sessionId) {
-        val assistant = messages[sessionId]
-            .orEmpty()
-            .asReversed()
-            .firstOrNull { it is Message.Assistant }
-            ?: return@remember emptyList()
-        parts[assistant.id].orEmpty()
-    }
-    val activeTool = remember(sessionParts) {
-        sessionParts
-            .filterIsInstance<Part.Tool>()
-            .lastOrNull { it.state is ToolState.Running || it.state is ToolState.Pending }
-    }
-    val lastText = remember(sessionParts) {
-        sessionParts
-            .filterIsInstance<Part.Text>()
-            .lastOrNull()
-            ?.text
-            ?.trim()
-            ?.takeIf { it.isNotEmpty() }
-    }
-
+    val isBusy = state.isBusy
     val statusLabel = when {
-        waiting -> stringResource(R.string.mini_status_waiting)
-        status is SessionStatus.Retry -> stringResource(R.string.mini_status_retrying)
+        state.waiting -> stringResource(R.string.mini_status_waiting)
+        state.phase == MiniSessionPhase.Retrying -> stringResource(R.string.mini_status_retrying)
         isBusy -> stringResource(R.string.mini_status_running)
-        error != null -> stringResource(R.string.mini_status_failed)
+        state.phase == MiniSessionPhase.Failed -> stringResource(R.string.mini_status_failed)
         else -> stringResource(R.string.mini_status_idle)
     }
     val statusColor = when {
-        waiting -> WaitingAmber
-        status is SessionStatus.Retry || error != null -> ErrorRed
+        state.waiting -> WaitingAmber
+        state.phase == MiniSessionPhase.Retrying || state.phase == MiniSessionPhase.Failed -> ErrorRed
         isBusy -> DoneGreen
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 
-    // Flash only on a running -> stopped transition, not on first composition.
-    var flashKind by remember { mutableStateOf<FlashKind?>(null) }
-    var flashNonce by remember { mutableIntStateOf(0) }
-    var wasBusy by remember { mutableStateOf(isBusy) }
-    LaunchedEffect(isBusy) {
-        if (wasBusy && !isBusy && !waiting) {
-            flashKind = if (error != null) FlashKind.Error else FlashKind.Done
-            flashNonce++
-        }
-        wasBusy = isBusy
-    }
+    var activeFlash by remember { mutableStateOf<MiniFlash?>(null) }
     val glow = remember { Animatable(0f) }
-    LaunchedEffect(flashNonce) {
-        if (flashNonce == 0) return@LaunchedEffect
+    LaunchedEffect(state.flashNonce) {
+        if (state.flashNonce == 0L) return@LaunchedEffect
+        activeFlash = state.flash
         repeat(3) {
             glow.animateTo(1f, tween(160))
             glow.animateTo(0f, tween(160))
         }
-        flashKind = null
+        activeFlash = null
     }
 
-    var busyStartedAt by remember { mutableLongStateOf(0L) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(isBusy) {
-        if (isBusy) {
-            if (busyStartedAt == 0L) busyStartedAt = System.currentTimeMillis()
+    LaunchedEffect(state.isBusy, state.startedAt) {
+        if (state.isBusy && state.startedAt != null) {
             while (true) {
                 now = System.currentTimeMillis()
                 delay(1000)
             }
-        } else {
-            busyStartedAt = 0L
         }
     }
 
-    val flashColor = when (flashKind) {
-        FlashKind.Done -> DoneGreen
-        FlashKind.Error -> ErrorRed
+    val flashColor = when (activeFlash) {
+        MiniFlash.Done -> DoneGreen
+        MiniFlash.Error -> ErrorRed
         null -> Color.Transparent
     }
     val shape = RoundedCornerShape(if (inPip) 18.dp else 0.dp)
-    val runningToolStartedAt = (activeTool?.state as? ToolState.Running)?.time?.start
-    val elapsedBase = runningToolStartedAt ?: busyStartedAt
-    val elapsed = if (isBusy && elapsedBase > 0L) {
-        formatElapsed((now - elapsedBase).coerceAtLeast(0L))
-    } else null
+    val elapsed = if (isBusy) {
+        state.startedAt?.let { formatElapsed((now - it).coerceAtLeast(0L)) }
+    } else {
+        null
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.surface, shape)
             .border(
-                width = if (flashKind != null) 3.dp else 1.dp,
-                color = if (flashKind != null) flashColor.copy(alpha = glow.value)
+                width = if (activeFlash != null) 3.dp else 1.dp,
+                color = if (activeFlash != null) flashColor.copy(alpha = glow.value)
                 else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
                 shape = shape,
             )
@@ -410,7 +383,7 @@ private fun MiniSessionContent(
             }
 
             Text(
-                text = session?.title?.takeIf { it.isNotBlank() }
+                text = state.title.takeIf { it.isNotBlank() }
                     ?: stringResource(R.string.mini_untitled_session),
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
@@ -420,10 +393,10 @@ private fun MiniSessionContent(
 
             Text(
                 text = when {
-                    waiting -> stringResource(R.string.mini_waiting_hint)
-                    activeTool != null -> toolLine(activeTool)
-                    isBusy -> lastText?.take(140) ?: stringResource(R.string.mini_thinking)
-                    error != null -> error.message
+                    state.waiting -> stringResource(R.string.mini_waiting_hint)
+                    state.toolName != null -> toolLine(state.toolName, state.toolTitle)
+                    isBusy -> state.text?.take(140) ?: stringResource(R.string.mini_thinking)
+                    state.error != null -> state.error
                     else -> stringResource(R.string.mini_idle_hint)
                 },
                 fontSize = 11.sp,
@@ -447,7 +420,7 @@ private fun MiniSessionContent(
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(
                         onClick = onStop,
-                        enabled = isBusy || waiting,
+                        enabled = isBusy || state.waiting,
                         modifier = Modifier.weight(1f),
                     ) {
                         Text(stringResource(R.string.chat_stop))
@@ -464,13 +437,8 @@ private fun MiniSessionContent(
     }
 }
 
-private fun toolLine(tool: Part.Tool): String {
-    val title = when (val state = tool.state) {
-        is ToolState.Running -> state.title
-        is ToolState.Completed -> state.title
-        else -> null
-    }
-    return if (title.isNullOrBlank()) tool.tool else "${tool.tool} · $title"
+private fun toolLine(name: String, title: String?): String {
+    return if (title.isNullOrBlank()) name else "$name · $title"
 }
 
 private fun formatElapsed(millis: Long): String {
