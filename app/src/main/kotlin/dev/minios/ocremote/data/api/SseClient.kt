@@ -55,7 +55,7 @@ internal fun isHighFrequencySseEvent(event: SseEvent): Boolean = when (event) {
 class SseClient @Inject constructor(
     private val httpClient: HttpClient,
     private val json: Json
-) {
+) : SseEventSource {
 
     /**
      * Connect to the global event stream.
@@ -63,10 +63,10 @@ class SseClient @Inject constructor(
      * The flow does NOT auto-reconnect internally — callers should handle
      * reconnection themselves (the service already does exponential backoff).
      */
-    fun connectToGlobalEvents(
+    override fun connectToGlobalEvents(
         conn: ServerConnection,
-        directory: String? = null,
-        onOpen: suspend () -> Unit = {},
+        directory: String?,
+        onOpen: suspend () -> Unit,
     ): Flow<ScopedSseEvent> = flow {
         val protocol = try {
             ServerProtocolRegistry.resolve(httpClient, json, conn)

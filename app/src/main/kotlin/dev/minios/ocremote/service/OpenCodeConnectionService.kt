@@ -21,10 +21,13 @@ import dev.minios.ocremote.BuildConfig
 import dev.minios.ocremote.MainActivity
 import dev.minios.ocremote.R
 import dev.minios.ocremote.data.api.OpenCodeApi
+import dev.minios.ocremote.data.api.ScopedSseEvent
 import dev.minios.ocremote.data.api.ServerConnection
 import dev.minios.ocremote.data.api.SseClient
 import dev.minios.ocremote.data.connection.ReconnectMode
 import dev.minios.ocremote.data.connection.ReconnectPolicy
+import dev.minios.ocremote.data.connection.ServerConnectionRunner
+import dev.minios.ocremote.data.connection.TerminalReason
 import dev.minios.ocremote.data.repository.EventReducer
 import dev.minios.ocremote.data.repository.ServerRepository
 import dev.minios.ocremote.data.repository.normalizeServerUrl
@@ -42,10 +45,10 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 
@@ -86,6 +89,7 @@ internal fun sessionsNeedingMessageReconciliation(
 private data class ServerConnectionState(
     val config: ServerConfig,
     val conn: ServerConnection,
+    val connectionId: String,
     val sseJob: Job,
     val isConnected: Boolean = false
 )
@@ -375,10 +379,12 @@ class OpenCodeConnectionService : Service() {
             if (existing != null && !existing.sseJob.isCompleted) return@compute existing
             replaced = existing
             val conn = ServerConnection.from(server.url, server.username, server.password)
+            val connectionId = UUID.randomUUID().toString()
             ServerConnectionState(
                 config = server,
                 conn = conn,
-                sseJob = startSseConnection(server, conn),
+                connectionId = connectionId,
+                sseJob = startSseConnection(server, conn, connectionId),
                 isConnected = false,
             ).also { replacement = it }
         }
@@ -537,8 +543,13 @@ class OpenCodeConnectionService : Service() {
             if (states.isEmpty() || backgroundWakeLockEnabled) return@launch
             Log.i(TAG, "Recovering ${states.size} connection(s) after $reason")
             for (state in states) {
-                val job = startSseConnection(state.config, state.conn, preload = false)
-                val replacement = state.copy(sseJob = job, isConnected = false)
+                val connectionId = UUID.randomUUID().toString()
+                val job = startSseConnection(state.config, state.conn, connectionId, preload = false)
+                val replacement = state.copy(
+                    connectionId = connectionId,
+                    sseJob = job,
+                    isConnected = false,
+                )
                 if (!connections.replace(state.config.id, state, replacement)) {
                     job.cancel()
                     continue
@@ -558,151 +569,116 @@ class OpenCodeConnectionService : Service() {
     private fun startSseConnection(
         server: ServerConfig,
         initialConn: ServerConnection,
+        connectionId: String,
         preload: Boolean = true,
     ): Job {
-        return serviceScope.launch(start = CoroutineStart.LAZY) {
-            val currentJob = coroutineContext[Job]!!
-            var conn = initialConn
-            var currentPassword = server.password
-            var attempt = 0
-            var failureStartedAt: Long? = SystemClock.elapsedRealtime()
-            var preloaded = !preload
+        val callbacks = object : ServerConnectionRunner.Callbacks {
+            override suspend fun preload(conn: ServerConnection) {
+                preloadSessions(server, conn)
+            }
 
-            while (isActive) {
-                failureStartedAt?.let { failedSince ->
-                    if (reconnectPolicy.shouldGiveUp(failedSince, SystemClock.elapsedRealtime())) {
-                        Log.w(TAG, "[${server.displayName}] Stopping reconnect after 15 minutes without a connection")
-                        cleanupTerminatedConnection(server.id, currentJob)
-                        return@launch
-                    }
+            override suspend fun prepare(conn: ServerConnection): ServerConnection {
+                // The SSE client connects to the local forwarded port.
+                // Re-check/recreate the tunnel before every attempt: a dead
+                // listener otherwise produces an endless ECONNREFUSED loop.
+                if (server.sshEnabled) {
+                    sshTunnelManager.ensure(server)
                 }
-                attempt++
-                Log.i(TAG, "[${server.displayName}] SSE connection attempt #$attempt")
+                return conn
+            }
 
-                if (!preloaded) {
-                    preloaded = true
-                    // Pre-load once. Reconciliation refreshes state after a successful reconnect.
+            override suspend fun refreshCredentials(current: ServerConnection): ServerConnection? {
+                if (!server.sshEnabled || server.credentialMode != CredentialMode.AUTO) return null
+
+                val refreshed = try {
+                    sshTunnelManager.ensure(server)
+                    sshTunnelManager.openCodePassword(server, forceRefresh = true)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "[${server.displayName}] Credential refresh failed: ${e.message}")
+                    null
+                }
+                if (refreshed.isNullOrBlank()) return null
+
+                val newConn = ServerConnection.from(server.url, server.username, refreshed)
+                if (newConn.authHeader == current.authHeader) return null
+                serverRepository.updateServer(server.copy(password = refreshed))
+                return newConn
+            }
+
+            override fun onConnecting(attempt: Int) {
+                // connectInternal/disconnect already maintain the connecting set.
+            }
+
+            override fun onConnected() {
+                updateServerConnected(server.id, true, connectionId)
+            }
+
+            override fun onDisconnected() {
+                updateServerConnected(server.id, false, connectionId)
+            }
+
+            override fun onEvent(event: ScopedSseEvent, conn: ServerConnection) {
+                if (connections[server.id]?.connectionId != connectionId) return
+                processEvent(server, event.event, event.directory, event.workspaceId)
+                if (event.event is SseEvent.ServerConnected) {
+                    startReconciliation(server, conn)
+                }
+            }
+
+            override fun onTerminal(reason: TerminalReason) {
+                Log.w(TAG, "[${server.displayName}] Connection terminated: $reason")
+                cleanupTerminatedConnection(server.id, connectionId)
+            }
+
+            override fun isActive(): Boolean {
+                return connections[server.id]?.connectionId == connectionId
+            }
+        }
+
+        val runner = ServerConnectionRunner(
+            connectionId = connectionId,
+            server = server,
+            initialConnection = initialConn,
+            sseSource = sseClient,
+            policy = reconnectPolicy,
+            callbacks = callbacks,
+            scope = serviceScope,
+            now = { SystemClock.elapsedRealtime() },
+            reconnectMode = {
+                ReconnectMode.fromSetting(settingsRepository.reconnectMode.first())
+            },
+        )
+        return runner.start(preload)
+    }
+
+    private suspend fun preloadSessions(server: ServerConfig, conn: ServerConnection) {
+        try {
+            val projects = api.listProjects(conn)
+            if (projects.isEmpty()) {
+                val sessions = api.listSessions(conn)
+                eventReducer.setSessions(server.id, sessions)
+                Log.i(TAG, "[${server.displayName}] Pre-loaded ${sessions.size} sessions (no projects)")
+            } else {
+                var totalSessions = 0
+                for (project in projects) {
                     try {
-                        val projects = api.listProjects(conn)
-                        if (projects.isEmpty()) {
-                            val sessions = api.listSessions(conn)
-                            eventReducer.setSessions(server.id, sessions)
-                            Log.i(TAG, "[${server.displayName}] Pre-loaded ${sessions.size} sessions (no projects)")
-                        } else {
-                            var totalSessions = 0
-                            for (project in projects) {
-                                try {
-                                    val sessions = api.listSessions(conn, directory = project.worktree)
-                                    eventReducer.setSessions(server.id, sessions)
-                                    totalSessions += sessions.size
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (e: Exception) {
-                                    Log.w(TAG, "[${server.displayName}] Failed to pre-load sessions for project ${project.displayName}: ${e.message}")
-                                }
-                            }
-                            Log.i(TAG, "[${server.displayName}] Pre-loaded $totalSessions sessions across ${projects.size} projects")
-                        }
+                        val sessions = api.listSessions(conn, directory = project.worktree)
+                        eventReducer.setSessions(server.id, sessions)
+                        totalSessions += sessions.size
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
-                        Log.w(TAG, "[${server.displayName}] Failed to pre-load sessions: ${e.message}")
+                        Log.w(TAG, "[${server.displayName}] Failed to pre-load sessions for project ${project.displayName}: ${e.message}")
                     }
                 }
-
-                try {
-                    // The SSE client connects to the local forwarded port.
-                    // Re-check/recreate the SSH tunnel before every attempt:
-                    // a dead listener otherwise produces an endless
-                    // ECONNREFUSED reconnect loop.
-                    if (server.sshEnabled) {
-                        withContext(Dispatchers.IO) { sshTunnelManager.ensure(server) }
-                    }
-                    sseClient.connectToGlobalEvents(
-                        conn = conn,
-                        onOpen = {
-                            if (connections[server.id]?.sseJob === currentJob) {
-                                updateServerConnected(server.id, true, currentJob)
-                                attempt = 0
-                                failureStartedAt = null
-                            }
-                        },
-                    )
-                        .catch { error ->
-                            Log.e(TAG, "[${server.displayName}] SSE stream error", error)
-                            updateServerConnected(server.id, false, currentJob)
-                            throw error
-                        }
-                        .collect { scoped ->
-                            if (connections[server.id]?.sseJob !== currentJob) return@collect
-                            val event = scoped.event
-                            if (connections[server.id]?.isConnected != true) {
-                                updateServerConnected(server.id, true, currentJob)
-                                attempt = 0
-                                failureStartedAt = null
-                            }
-                            processEvent(server, event, scoped.directory, scoped.workspaceId)
-                            if (event is SseEvent.ServerConnected) {
-                                startReconciliation(server, conn)
-                            }
-                        }
-
-                    // Flow completed normally (server closed connection)
-                    Log.w(TAG, "[${server.displayName}] SSE stream completed")
-                    updateServerConnected(server.id, false, currentJob)
-                } catch (e: CancellationException) {
-                    if (BuildConfig.DEBUG) Log.d(TAG, "[${server.displayName}] SSE job cancelled, not reconnecting")
-                    throw e
-                } catch (e: dev.minios.ocremote.data.api.SseAuthException) {
-                    Log.e(TAG, "[${server.displayName}] Authentication failed; automatic reconnect stopped", e)
-                    updateServerConnected(server.id, false, currentJob)
-                    if (server.sshEnabled && server.credentialMode == CredentialMode.AUTO) {
-                        // The generated OpenCode password may rotate while the
-                        // app is connected. Refresh it over SSH once and retry
-                        // the same SSE job instead of tearing the server down.
-                        val refreshed = runCatching {
-                            withContext(Dispatchers.IO) {
-                                sshTunnelManager.ensure(server)
-                                sshTunnelManager.openCodePassword(server, forceRefresh = true)
-                            }
-                        }.getOrNull()
-                        if (!refreshed.isNullOrBlank() && refreshed != currentPassword) {
-                            currentPassword = refreshed
-                            conn = ServerConnection.from(server.url, server.username, refreshed)
-                            serverRepository.updateServer(server.copy(password = refreshed))
-                            attempt = 0
-                            failureStartedAt = SystemClock.elapsedRealtime()
-                            Log.i(TAG, "[${server.displayName}] OpenCode credential refreshed after 401; retrying SSE")
-                            continue
-                        }
-                    }
-                    cleanupTerminatedConnection(server.id, currentJob)
-                    break
-                } catch (e: dev.minios.ocremote.data.api.SseConnectionException) {
-                    Log.e(TAG, "[${server.displayName}] SSE connection failed: ${e.message}")
-                    updateServerConnected(server.id, false, currentJob)
-                    if (!e.retryable) {
-                        cleanupTerminatedConnection(server.id, currentJob)
-                        break
-                    }
-                } catch (e: Exception) {
-                    Log.e(TAG, "[${server.displayName}] SSE connection failed: ${e.message}")
-                    updateServerConnected(server.id, false, currentJob)
-                }
-
-                // If this server was removed from connections, stop the loop
-                if (!connections.containsKey(server.id)) break
-
-                val now = SystemClock.elapsedRealtime()
-                val failedSince = failureStartedAt ?: now.also { failureStartedAt = it }
-                val delayMs = reconnectPolicy.nextDelayMs(
-                    attempt = attempt,
-                    mode = ReconnectMode.fromSetting(settingsRepository.reconnectMode.first()),
-                )
-                Log.i(TAG, "[${server.displayName}] Reconnecting in ${delayMs}ms (attempt #$attempt)")
-                val remainingMs = reconnectPolicy.remainingFailureBudgetMs(failedSince, now)
-                delay(minOf(delayMs, remainingMs))
+                Log.i(TAG, "[${server.displayName}] Pre-loaded $totalSessions sessions across ${projects.size} projects")
             }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "[${server.displayName}] Failed to pre-load sessions: ${e.message}")
         }
     }
 
@@ -795,9 +771,9 @@ class OpenCodeConnectionService : Service() {
     }
 
     @Synchronized
-    private fun cleanupTerminatedConnection(serverId: String, job: Job) {
+    private fun cleanupTerminatedConnection(serverId: String, connectionId: String) {
         val state = connections[serverId] ?: return
-        if (state.sseJob !== job || !connections.remove(serverId, state)) return
+        if (state.connectionId != connectionId || !connections.remove(serverId, state)) return
         reconciliationJobs.remove(serverId)?.cancel()
 
         _connectedServerIds.update { it - serverId }
@@ -815,10 +791,10 @@ class OpenCodeConnectionService : Service() {
         }
     }
 
-    private fun updateServerConnected(serverId: String, connected: Boolean, expectedJob: Job) {
+    private fun updateServerConnected(serverId: String, connected: Boolean, connectionId: String) {
         var changed = false
         connections.computeIfPresent(serverId) { _, state ->
-            if (state.sseJob !== expectedJob) return@computeIfPresent state
+            if (state.connectionId != connectionId) return@computeIfPresent state
             if (state.isConnected == connected) {
                 state
             } else {
