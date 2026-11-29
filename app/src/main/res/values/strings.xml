@@ -879,16 +879,4 @@ Tokens: ~%4$d -&gt; ~%5$d</string>
     <string name="terminal_expand">Expand terminal</string>
     <string name="terminal_hide">Hide terminal</string>
     <string name="terminal_resize_pane">Resize terminal pane</string>
-
-    <string name="mini_open_window">Mini window</string>
-    <string name="mini_open_session">Open session</string>
-    <string name="mini_untitled_session">Session</string>
-    <string name="mini_status_running">Running</string>
-    <string name="mini_status_waiting">Waiting for you</string>
-    <string name="mini_status_retrying">Retrying</string>
-    <string name="mini_status_idle">Idle</string>
-    <string name="mini_status_failed">Failed</string>
-    <string name="mini_thinking">Thinking…</string>
-    <string name="mini_waiting_hint">Waiting for permission or an answer</string>
-    <string name="mini_idle_hint">Task finished</string>
 </resources>

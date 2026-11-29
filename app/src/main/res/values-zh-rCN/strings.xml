@@ -844,16 +844,4 @@
     <string name="terminal_resize_pane">调整终端面板大小</string>
     <string name="tabs_open_after">在此会话后打开…</string>
     <string name="tabs_close_below">关闭下方标签页</string>
-
-    <string name="mini_open_window">小窗</string>
-    <string name="mini_open_session">打开会话</string>
-    <string name="mini_untitled_session">会话</string>
-    <string name="mini_status_running">执行中</string>
-    <string name="mini_status_waiting">等待你操作</string>
-    <string name="mini_status_retrying">重试中</string>
-    <string name="mini_status_idle">已停止</string>
-    <string name="mini_status_failed">失败</string>
-    <string name="mini_thinking">思考中…</string>
-    <string name="mini_waiting_hint">等待授权或回答</string>
-    <string name="mini_idle_hint">任务已结束</string>
 </resources>

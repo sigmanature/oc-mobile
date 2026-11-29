@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mini_open_window">小窗</string>
+    <string name="mini_open_session">打开会话</string>
+    <string name="mini_close">关闭</string>
+    <string name="mini_collapse">收起</string>
+    <string name="mini_overlay_permission_needed">悬浮窗权限未开启，已使用 PiP。授予“显示在其他应用上层”后可使用可放大悬浮窗。</string>
+    <string name="mini_untitled_session">会话</string>
+    <string name="mini_status_running">执行中</string>
+    <string name="mini_status_waiting">等待你操作</string>
+    <string name="mini_status_retrying">重试中</string>
+    <string name="mini_status_idle">已停止</string>
+    <string name="mini_status_failed">失败</string>
+    <string name="mini_thinking">思考中…</string>
+    <string name="mini_waiting_hint">等待授权或回答</string>
+    <string name="mini_idle_hint">任务已结束</string>
+</resources>
