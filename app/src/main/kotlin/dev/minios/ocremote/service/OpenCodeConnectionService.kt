@@ -23,6 +23,8 @@ import dev.minios.ocremote.R
 import dev.minios.ocremote.data.api.OpenCodeApi
 import dev.minios.ocremote.data.api.ServerConnection
 import dev.minios.ocremote.data.api.SseClient
+import dev.minios.ocremote.data.connection.ReconnectMode
+import dev.minios.ocremote.data.connection.ReconnectPolicy
 import dev.minios.ocremote.data.repository.EventReducer
 import dev.minios.ocremote.data.repository.ServerRepository
 import dev.minios.ocremote.data.repository.normalizeServerUrl
@@ -55,17 +57,10 @@ private const val NOTIFICATION_CHANNEL_PERMISSIONS_ID = "opencode_permissions"
 private const val PERSISTENT_NOTIFICATION_ID = 1001
 private const val WAKELOCK_TAG = "OpenCodeRemote::SSEConnection"
 
-// Reconnect timing
-private const val RECONNECT_BASE_DELAY_MS = 1_000L   // 1 second
-private const val RECONNECT_MAX_DELAY_MS = 30_000L   // 30 seconds
-private const val RECONNECT_BACKOFF_FACTOR = 2.0
+// Reconnect timing lives in ReconnectPolicy. The service only maps the
+// persisted mode and applies the resulting delay.
 private const val RECOVERY_DEBOUNCE_MS = 5_000L
 private const val MAX_RECONCILED_MESSAGE_SESSIONS = 20
-internal const val FAILED_CONNECTION_TIMEOUT_MS = 15 * 60 * 1000L
-
-internal fun hasFailedConnectionTimedOut(failureStartedAt: Long, now: Long): Boolean {
-    return now - failureStartedAt >= FAILED_CONNECTION_TIMEOUT_MS
-}
 
 internal fun sameServerEndpoint(firstUrl: String, secondUrl: String): Boolean {
     return normalizeServerUrl(firstUrl) == normalizeServerUrl(secondUrl)
@@ -149,6 +144,7 @@ class OpenCodeConnectionService : Service() {
 
     private val binder = LocalBinder()
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val reconnectPolicy = ReconnectPolicy()
 
     /** All active/pending server connections keyed by serverId. */
     private val connections = ConcurrentHashMap<String, ServerConnectionState>()
@@ -574,7 +570,7 @@ class OpenCodeConnectionService : Service() {
 
             while (isActive) {
                 failureStartedAt?.let { failedSince ->
-                    if (hasFailedConnectionTimedOut(failedSince, SystemClock.elapsedRealtime())) {
+                    if (reconnectPolicy.shouldGiveUp(failedSince, SystemClock.elapsedRealtime())) {
                         Log.w(TAG, "[${server.displayName}] Stopping reconnect after 15 minutes without a connection")
                         cleanupTerminatedConnection(server.id, currentJob)
                         return@launch
@@ -699,10 +695,13 @@ class OpenCodeConnectionService : Service() {
 
                 val now = SystemClock.elapsedRealtime()
                 val failedSince = failureStartedAt ?: now.also { failureStartedAt = it }
-                val delayMs = calculateBackoff(attempt)
+                val delayMs = reconnectPolicy.nextDelayMs(
+                    attempt = attempt,
+                    mode = ReconnectMode.fromSetting(settingsRepository.reconnectMode.first()),
+                )
                 Log.i(TAG, "[${server.displayName}] Reconnecting in ${delayMs}ms (attempt #$attempt)")
-                val remainingMs = FAILED_CONNECTION_TIMEOUT_MS - (now - failedSince)
-                delay(minOf(delayMs, remainingMs.coerceAtLeast(1L)))
+                val remainingMs = reconnectPolicy.remainingFailureBudgetMs(failedSince, now)
+                delay(minOf(delayMs, remainingMs))
             }
         }
     }
@@ -836,16 +835,6 @@ class OpenCodeConnectionService : Service() {
             _connectingServerIds.update { it + serverId }
         }
         updatePersistentNotification()
-    }
-
-    private suspend fun calculateBackoff(attempt: Int): Long {
-        val maxDelay = when (settingsRepository.reconnectMode.first()) {
-            "aggressive" -> 5_000L
-            "conservative" -> 60_000L
-            else -> RECONNECT_MAX_DELAY_MS // normal: 30s
-        }
-        val delay = (RECONNECT_BASE_DELAY_MS * Math.pow(RECONNECT_BACKOFF_FACTOR, (attempt - 1).coerceAtLeast(0).toDouble())).toLong()
-        return delay.coerceAtMost(maxDelay)
     }
 
     // ============ Event Processing ============
