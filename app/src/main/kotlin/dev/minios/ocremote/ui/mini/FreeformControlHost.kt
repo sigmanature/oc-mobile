@@ -1,0 +1,232 @@
+package dev.minios.ocremote.ui.mini
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.PixelFormat
+import android.graphics.Rect
+import android.os.Build
+import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
+import androidx.compose.ui.platform.ComposeView
+import androidx.lifecycle.setViewTreeLifecycleOwner
+import androidx.lifecycle.setViewTreeViewModelStoreOwner
+import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import dev.minios.ocremote.logging.AppLogger as Log
+import dev.minios.ocremote.ui.theme.OpenCodeTheme
+import kotlin.math.roundToInt
+
+/**
+ * Small always-on-top toolbar shown while a Shizuku freeform window is active.
+ * It reuses the same overlay/lifecycle machinery as the status card but its
+ * content only controls the system window, and it docks next to the freeform
+ * window so the controls stay near what they move.
+ *
+ * Dragging never resizes the freeform task directly: every resize triggers a
+ * configuration change and a full relayout of the ChatScreen, which cannot
+ * follow a finger. Instead a light outline follows the drag and a single
+ * resize is issued on release.
+ */
+class FreeformControlHost(
+    private val context: Context,
+    private val onDragStart: () -> Unit,
+    private val onDrag: (Float, Float) -> Unit,
+    private val onDragEnd: () -> Unit,
+    private val onPreset: (FreeformPreset) -> Unit,
+    private val onClose: () -> Unit,
+) {
+    private var windowManager: WindowManager? = null
+    private var view: ComposeView? = null
+    private var owner: MiniWindowLifecycleOwner? = null
+    private var params: WindowManager.LayoutParams? = null
+    private var visible = false
+    private var anchoredBounds: Rect? = null
+    private var previewView: View? = null
+    private var previewParams: WindowManager.LayoutParams? = null
+
+    fun show(bounds: Rect) {
+        anchoredBounds = Rect(bounds)
+        if (visible) {
+            positionBar()
+            return
+        }
+        val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        this.windowManager = windowManager
+        val composeView = ComposeView(context)
+        val lifecycleOwner = MiniWindowLifecycleOwner()
+        composeView.setViewTreeLifecycleOwner(lifecycleOwner)
+        composeView.setViewTreeSavedStateRegistryOwner(lifecycleOwner)
+        composeView.setViewTreeViewModelStoreOwner(lifecycleOwner)
+        lifecycleOwner.create()
+        composeView.setContent {
+            OpenCodeTheme {
+                FreeformControlBar(
+                    onDragStart = onDragStart,
+                    onDrag = onDrag,
+                    onDragEnd = onDragEnd,
+                    onPreset = onPreset,
+                    onClose = onClose,
+                )
+            }
+        }
+        val layoutParams = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            overlayType(),
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+        }
+        try {
+            windowManager.addView(composeView, layoutParams)
+        } catch (error: Exception) {
+            Log.w("MiniWindow", "Unable to add freeform control bar", error)
+            lifecycleOwner.destroy()
+            return
+        }
+        lifecycleOwner.resume()
+        view = composeView
+        owner = lifecycleOwner
+        this.params = layoutParams
+        visible = true
+        composeView.post { positionBar() }
+    }
+
+    /** Re-docks the toolbar after the system window moved or resized. */
+    fun anchorTo(bounds: Rect) {
+        anchoredBounds = Rect(bounds)
+        positionBar()
+    }
+
+    /** Moves the translucent outline that previews the drag target. */
+    fun showDragPreview(bounds: Rect) {
+        val windowManager = windowManager ?: return
+        val existing = previewView
+        if (existing != null) {
+            updateDragPreview(bounds)
+            return
+        }
+        val preview = FreeformDragPreviewView(context)
+        val layoutParams = WindowManager.LayoutParams(
+            bounds.width().coerceAtLeast(1),
+            bounds.height().coerceAtLeast(1),
+            overlayType(),
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = bounds.left
+            y = bounds.top
+        }
+        try {
+            windowManager.addView(preview, layoutParams)
+        } catch (error: Exception) {
+            Log.w("MiniWindow", "Unable to add freeform drag preview", error)
+            return
+        }
+        previewView = preview
+        previewParams = layoutParams
+        preview.alpha = 0f
+        preview.animate().alpha(1f).setDuration(80L).start()
+    }
+
+    fun updateDragPreview(bounds: Rect) {
+        val windowManager = windowManager ?: return
+        val preview = previewView ?: return
+        val layoutParams = previewParams ?: return
+        layoutParams.x = bounds.left
+        layoutParams.y = bounds.top
+        layoutParams.width = bounds.width().coerceAtLeast(1)
+        layoutParams.height = bounds.height().coerceAtLeast(1)
+        runCatching { windowManager.updateViewLayout(preview, layoutParams) }
+    }
+
+    fun hideDragPreview() {
+        val preview = previewView ?: return
+        runCatching { windowManager?.removeViewImmediate(preview) }
+        previewView = null
+        previewParams = null
+    }
+
+    fun hide() {
+        hideDragPreview()
+        val currentView = view
+        if (currentView != null) {
+            runCatching { windowManager?.removeViewImmediate(currentView) }
+        }
+        owner?.destroy()
+        view = null
+        owner = null
+        params = null
+        windowManager = null
+        visible = false
+        anchoredBounds = null
+    }
+
+    private fun positionBar() {
+        val windowManager = windowManager ?: return
+        val view = view ?: return
+        val layoutParams = params ?: return
+        val bounds = anchoredBounds ?: return
+        if (view.width <= 0 || view.height <= 0) return
+        val workArea = realDisplayWorkArea(context)
+        val gap = (8 * context.resources.displayMetrics.density).roundToInt()
+        var x = bounds.centerX() - view.width / 2
+        // Prefer hovering just above the window; fall back to just below it,
+        // then to the top of the screen if neither fits.
+        var y = bounds.top - view.height - gap
+        if (y < workArea.top) {
+            y = bounds.bottom + gap
+        }
+        if (y + view.height > workArea.bottom) {
+            y = workArea.top
+        }
+        x = x.coerceIn(workArea.left, (workArea.right - view.width).coerceAtLeast(workArea.left))
+        y = y.coerceIn(workArea.top, (workArea.bottom - view.height).coerceAtLeast(workArea.top))
+        layoutParams.gravity = Gravity.TOP or Gravity.START
+        layoutParams.x = x
+        layoutParams.y = y
+        runCatching { windowManager.updateViewLayout(view, layoutParams) }
+    }
+
+    private fun overlayType(): Int = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+    } else {
+        @Suppress("DEPRECATION")
+        WindowManager.LayoutParams.TYPE_PHONE
+    }
+
+    private class FreeformDragPreviewView(context: Context) : View(context) {
+        private val density = context.resources.displayMetrics.density
+        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = Color.argb(36, 70, 120, 220)
+        }
+        private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            color = Color.argb(190, 70, 120, 220)
+            strokeWidth = 3 * density
+        }
+        private val radius = 14 * density
+
+        override fun onDraw(canvas: Canvas) {
+            val inset = strokePaint.strokeWidth / 2
+            val rect = android.graphics.RectF(
+                inset,
+                inset,
+                width - inset,
+                height - inset,
+            )
+            canvas.drawRoundRect(rect, radius, radius, fillPaint)
+            canvas.drawRoundRect(rect, radius, radius, strokePaint)
+        }
+    }
+}

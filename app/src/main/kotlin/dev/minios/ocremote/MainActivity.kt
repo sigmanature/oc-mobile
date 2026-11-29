@@ -244,6 +244,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (isInMultiWindowMode) {
+            miniWindowController.registerFreeformActivity(this)
+        }
         if (updateCheckJob?.isActive != true) {
             updateCheckJob = lifecycleScope.launch {
                 updateRepository.restore()

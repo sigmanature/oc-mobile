@@ -12,6 +12,15 @@
     <string name="mini_shizuku_status_not_running">Shizuku is not running; tap to open it</string>
     <string name="mini_shizuku_status_no_permission">Permission not granted; tap to authorize</string>
     <string name="mini_shizuku_status_ready">Authorized</string>
+    <string name="mini_control_small">Small window size</string>
+    <string name="mini_control_medium">Medium window size</string>
+    <string name="mini_control_large">Large window size</string>
+    <string name="mini_control_top_left">Move to top left</string>
+    <string name="mini_control_top_right">Move to top right</string>
+    <string name="mini_control_bottom_left">Move to bottom left</string>
+    <string name="mini_control_bottom_right">Move to bottom right</string>
+    <string name="mini_control_close">Close system small window</string>
+    <string name="mini_control_close_failed">Unable to close the system small window</string>
     <string name="mini_shizuku_request_sent">Allow OC Mobile in the Shizuku dialog</string>
     <string name="mini_close">Close</string>
     <string name="mini_close_window">Close small window</string>

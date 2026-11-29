@@ -1,7 +1,9 @@
 package dev.minios.ocremote.ui.mini
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
@@ -24,7 +26,10 @@ import rikka.shizuku.Shizuku
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.lang.ref.WeakReference
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -56,14 +61,42 @@ class MiniWindowController @Inject constructor(
         onOpenSmallWindow = ::openInSystemSmallWindow,
         onClose = ::hide,
     )
+    private val freeformControlHost = FreeformControlHost(
+        context = appContext,
+        onDragStart = ::beginFreeformDrag,
+        onDrag = ::moveFreeformBy,
+        onDragEnd = ::finishFreeformDrag,
+        onPreset = ::applyFreeformPreset,
+        onClose = ::closeFreeformWindow,
+    )
+    private val resizeChannel = Channel<Rect>(Channel.CONFLATED)
 
     private var activeServerId: String = ""
     private var activeSessionId: String = ""
     private var activeConfig: ServerConfig? = null
     private var freeformLaunched = false
     private var pendingSmallWindow = false
+    private var freeformTaskId: String? = null
+    private var freeformBounds: Rect? = null
+    private var freeformDragBase: Rect? = null
+    private var freeformDragPending: Rect? = null
+    private var freeformDragDx: Float = 0f
+    private var freeformDragDy: Float = 0f
+    private var freeformActivityRef: WeakReference<Activity>? = null
 
     init {
+        scope.launch {
+            for (bounds in resizeChannel) {
+                val taskId = freeformTaskId ?: continue
+                val command = "cmd activity task resize $taskId " +
+                    "${bounds.left} ${bounds.top} ${bounds.right} ${bounds.bottom}"
+                val result = ShizukuShell.runCommand(command)
+                if (result is ShizukuCommandResult.Failure) {
+                    Log.w("MiniWindow", "freeform resize failed", result.error)
+                }
+                delay(80L)
+            }
+        }
         runCatching {
             Shizuku.addRequestPermissionResultListener { _, grantResult ->
                 if (pendingSmallWindow &&
@@ -84,9 +117,18 @@ class MiniWindowController @Inject constructor(
 
     fun detach() {
         host.detach()
+        freeformControlHost.hide()
         activeConfig = null
         freeformLaunched = false
         pendingSmallWindow = false
+        freeformTaskId = null
+        freeformBounds = null
+        resetFreeformDragState()
+        freeformActivityRef = null
+    }
+
+    fun registerFreeformActivity(activity: Activity) {
+        freeformActivityRef = WeakReference(activity)
     }
 
     /**
@@ -94,6 +136,11 @@ class MiniWindowController @Inject constructor(
      * the compact status card can return without the user reopening the chat.
      */
     fun onFreeformActivityDestroyed() {
+        freeformControlHost.hide()
+        freeformTaskId = null
+        freeformBounds = null
+        resetFreeformDragState()
+        freeformActivityRef = null
         if (!freeformLaunched) return
         freeformLaunched = false
         mainHandler.postDelayed({
@@ -138,6 +185,7 @@ class MiniWindowController @Inject constructor(
         val sessionId = activeSessionId
         val config = activeConfig
         freeformLaunched = false
+        freeformControlHost.hide()
 
         val intent = Intent(appContext, MainActivity::class.java).apply {
             action = OpenCodeConnectionService.ACTION_OPEN_SESSION
@@ -172,9 +220,18 @@ class MiniWindowController @Inject constructor(
                 "system small window: running=${ShizukuShell.isRunning()} permission=${ShizukuShell.hasPermission()}",
             )
             when (val result = SystemSmallWindowLauncher.launch(appContext, serverId, sessionId)) {
-                SmallWindowLaunchResult.Success -> {
+                is SmallWindowLaunchResult.Success -> {
                     freeformLaunched = true
+                    freeformTaskId = result.taskId
+                    val bounds = defaultFreeformBounds(appContext)
+                    freeformBounds = bounds
+                    Log.i(
+                        "MiniWindow",
+                        "freeform launched task=${result.taskId} alloc=$bounds " +
+                            "visible=${visibleBounds(bounds)}",
+                    )
                     hide()
+                    freeformControlHost.show(visibleBounds(bounds))
                 }
                 SmallWindowLaunchResult.NotRunning -> {
                     Toast.makeText(
@@ -201,6 +258,154 @@ class MiniWindowController @Inject constructor(
                 }
             }
         }, 80L)
+    }
+
+    private fun resetFreeformDragState() {
+        freeformDragBase = null
+        freeformDragPending = null
+        freeformDragDx = 0f
+        freeformDragDy = 0f
+    }
+
+    private fun beginFreeformDrag() {
+        val base = freeformBounds ?: defaultFreeformBounds(appContext)
+        freeformDragBase = base
+        freeformDragPending = base
+        freeformDragDx = 0f
+        freeformDragDy = 0f
+        freeformControlHost.showDragPreview(visibleBounds(base))
+    }
+
+    private fun moveFreeformBy(dx: Float, dy: Float) {
+        val base = freeformDragBase ?: return
+        freeformDragDx += dx
+        freeformDragDy += dy
+        val workArea = realDisplayWorkArea(appContext)
+        val moved = Rect(base)
+        moved.offset(freeformDragDx.toInt(), freeformDragDy.toInt())
+        val pending = clampAllocationToVisible(moved, workArea)
+        freeformDragPending = pending
+        freeformControlHost.updateDragPreview(visibleBounds(pending))
+    }
+
+    private fun finishFreeformDrag() {
+        freeformControlHost.hideDragPreview()
+        val pending = freeformDragPending
+        freeformDragBase = null
+        freeformDragPending = null
+        freeformDragDx = 0f
+        freeformDragDy = 0f
+        if (pending == null) {
+            freeformBounds?.let { freeformControlHost.anchorTo(visibleBounds(it)) }
+            return
+        }
+        requestFreeformBounds(pending)
+        freeformControlHost.anchorTo(visibleBounds(pending))
+    }
+
+    private fun applyFreeformPreset(preset: FreeformPreset) {
+        val workArea = realDisplayWorkArea(appContext)
+        val current = freeformBounds ?: defaultFreeformBounds(appContext)
+        val density = appContext.resources.displayMetrics.density
+        val margin = (12 * density).toInt()
+        val scale = freeformContentScale()
+        var width = current.width()
+        var height = current.height()
+        var left = current.left
+        var top = current.top
+
+        // Size presets operate on the task bounds; corner presets position the
+        // window that is actually visible, which is scaled inside those bounds.
+        val visibleWidth = (width * scale).toInt().coerceAtMost(workArea.width())
+        val visibleHeight = (height * scale).toInt().coerceAtMost(workArea.height())
+
+        when (preset) {
+            FreeformPreset.Small -> {
+                width = (workArea.width() * 0.60f).toInt()
+                height = (workArea.height() * 0.45f).toInt()
+            }
+            FreeformPreset.Medium -> {
+                width = (workArea.width() * 0.75f).toInt()
+                height = (workArea.height() * 0.60f).toInt()
+            }
+            FreeformPreset.Large -> {
+                width = (workArea.width() * 0.88f).toInt()
+                height = (workArea.height() * 0.75f).toInt()
+            }
+            FreeformPreset.TopLeft -> {
+                left = workArea.left + margin
+                top = workArea.top + margin
+            }
+            FreeformPreset.TopRight -> {
+                left = workArea.right - margin - visibleWidth
+                top = workArea.top + margin
+            }
+            FreeformPreset.BottomLeft -> {
+                left = workArea.left + margin
+                top = workArea.bottom - margin - visibleHeight
+            }
+            FreeformPreset.BottomRight -> {
+                left = workArea.right - margin - visibleWidth
+                top = workArea.bottom - margin - visibleHeight
+            }
+        }
+
+        val target = clampAllocationToVisible(
+            Rect(left, top, left + width, top + height),
+            workArea,
+        )
+        Log.i(
+            "MiniWindow",
+            "preset=$preset area=$workArea alloc=$target visible=${visibleBounds(target)} " +
+                "scale=$scale task=$freeformTaskId",
+        )
+        requestFreeformBounds(target)
+        freeformControlHost.anchorTo(visibleBounds(target))
+    }
+
+    private fun requestFreeformBounds(bounds: Rect) {
+        freeformBounds = bounds
+        if (freeformTaskId != null) resizeChannel.trySend(bounds)
+    }
+
+    private fun visibleBounds(allocation: Rect): Rect {
+        val scale = freeformContentScale()
+        return Rect(
+            allocation.left,
+            allocation.top,
+            allocation.left + (allocation.width() * scale).toInt().coerceAtLeast(1),
+            allocation.top + (allocation.height() * scale).toInt().coerceAtLeast(1),
+        )
+    }
+
+    private fun clampAllocationToVisible(allocation: Rect, workArea: Rect): Rect {
+        val visible = visibleBounds(allocation)
+        val width = visible.width().coerceAtMost(workArea.width())
+        val height = visible.height().coerceAtMost(workArea.height())
+        val left = visible.left.coerceIn(
+            workArea.left,
+            (workArea.right - width).coerceAtLeast(workArea.left),
+        )
+        val top = visible.top.coerceIn(
+            workArea.top,
+            (workArea.bottom - height).coerceAtLeast(workArea.top),
+        )
+        val shifted = Rect(allocation)
+        shifted.offset(left - visible.left, top - visible.top)
+        return shifted
+    }
+
+    private fun closeFreeformWindow() {
+        val activity = freeformActivityRef?.get()
+        if (activity == null || activity.isFinishing) {
+            Toast.makeText(
+                appContext,
+                appContext.getString(R.string.mini_control_close_failed),
+                Toast.LENGTH_SHORT,
+            ).show()
+            return
+        }
+        mainHandler.post { activity.finishAndRemoveTask() }
     }
 
     private fun stopActiveSession() {

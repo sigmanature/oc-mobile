@@ -1,15 +1,26 @@
 package dev.minios.ocremote.ui.mini
 
 import android.content.Context
+import android.graphics.Rect
 import dev.minios.ocremote.MainActivity
 import dev.minios.ocremote.logging.AppLogger as Log
 import dev.minios.ocremote.service.OpenCodeConnectionService
 
 sealed interface SmallWindowLaunchResult {
-    data object Success : SmallWindowLaunchResult
+    data class Success(val taskId: String?) : SmallWindowLaunchResult
     data object NotRunning : SmallWindowLaunchResult
     data object NoPermission : SmallWindowLaunchResult
     data class Failed(val message: String) : SmallWindowLaunchResult
+}
+
+internal fun defaultFreeformBounds(context: Context): Rect {
+    val area = realDisplayWorkArea(context)
+    return Rect(
+        area.left + (area.width() * 0.08f).toInt(),
+        area.top + (area.height() * 0.10f).toInt(),
+        area.left + (area.width() * 0.92f).toInt(),
+        area.top + (area.height() * 0.72f).toInt(),
+    )
 }
 
 /**
@@ -28,11 +39,11 @@ object SystemSmallWindowLauncher {
             return SmallWindowLaunchResult.Failed("invalid session id")
         }
 
-        val metrics = realDisplayBounds(context)
-        val left = (metrics.width() * 0.08f).toInt()
-        val top = (metrics.height() * 0.12f).toInt()
-        val right = (metrics.width() * 0.92f).toInt()
-        val bottom = (metrics.height() * 0.74f).toInt()
+        val bounds = defaultFreeformBounds(context)
+        val left = bounds.left
+        val top = bounds.top
+        val right = bounds.right
+        val bottom = bounds.bottom
         val packageName = context.packageName
         val component = MainActivity::class.java.name
         val packagePattern = packageName.replace(".", "\\.")
@@ -53,6 +64,7 @@ object SystemSmallWindowLauncher {
               tid=${'$'}(dumpsys activity activities | grep -m1 -E 'Task\{[^}]*#[0-9]+ .*$packagePattern.*mode=freeform' | sed -E 's/.*#([0-9]+).*/\1/')
             fi
             [ -n "${'$'}tid" ] && cmd activity task resize "${'$'}tid" $left $top $right $bottom
+            echo "TASK_ID=${'$'}tid"
         """.trimIndent()
 
         return when (val result = ShizukuShell.runCommand(command)) {
@@ -61,7 +73,11 @@ object SystemSmallWindowLauncher {
                 val failedOutput = result.stdout.contains("Exception") || result.stderr.contains("Exception") ||
                     result.stdout.contains("Error") || result.stderr.contains("Error")
                 if (result.exitCode == 0 && !failedOutput) {
-                    SmallWindowLaunchResult.Success
+                    val taskId = Regex("TASK_ID=(\\d+)")
+                        .find(result.stdout)
+                        ?.groupValues
+                        ?.getOrNull(1)
+                    SmallWindowLaunchResult.Success(taskId)
                 } else {
                     SmallWindowLaunchResult.Failed(
                         result.stderr.ifBlank { result.stdout }.ifBlank { "exit ${result.exitCode}" },

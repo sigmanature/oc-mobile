@@ -12,6 +12,15 @@
     <string name="mini_shizuku_status_not_running">Shizuku 未运行，点按打开</string>
     <string name="mini_shizuku_status_no_permission">未授权，点按授权</string>
     <string name="mini_shizuku_status_ready">已授权</string>
+    <string name="mini_control_small">小窗尺寸</string>
+    <string name="mini_control_medium">中窗尺寸</string>
+    <string name="mini_control_large">大窗尺寸</string>
+    <string name="mini_control_top_left">移到左上角</string>
+    <string name="mini_control_top_right">移到右上角</string>
+    <string name="mini_control_bottom_left">移到左下角</string>
+    <string name="mini_control_bottom_right">移到右下角</string>
+    <string name="mini_control_close">关闭系统小窗</string>
+    <string name="mini_control_close_failed">无法关闭系统小窗</string>
     <string name="mini_shizuku_request_sent">请在 Shizuku 弹窗中允许 OC Mobile</string>
     <string name="mini_close">关闭</string>
     <string name="mini_close_window">关闭小窗</string>
