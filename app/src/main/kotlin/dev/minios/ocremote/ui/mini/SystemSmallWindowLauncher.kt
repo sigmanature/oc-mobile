@@ -37,12 +37,21 @@ object SystemSmallWindowLauncher {
         val component = MainActivity::class.java.name
         val packagePattern = packageName.replace(".", "\\.")
         val command = """
-            am start --windowingMode 5 -f 0x18000000 \
-              -n $packageName/$component \
-              -a ${OpenCodeConnectionService.ACTION_OPEN_SESSION} \
-              --es server_id $serverId --es sessionId $sessionId --es server_url x
-            sleep 2
-            tid=${'$'}(dumpsys activity activities | grep -m1 -E 'Task\{[^}]*#[0-9]+ [^}]*$packagePattern' | sed -E 's/.*#([0-9]+).*/\1/')
+            existing=${'$'}(dumpsys activity activities | grep -m1 -E 'Task\{[^}]*#[0-9]+ .*$packagePattern.*mode=freeform' | sed -E 's/.*#([0-9]+).*/\1/')
+            if [ -n "${'$'}existing" ]; then
+              am start --windowingMode 5 -f 0x34000000 \
+                -n $packageName/$component \
+                -a ${OpenCodeConnectionService.ACTION_OPEN_SESSION} \
+                --es server_id $serverId --es sessionId $sessionId --es server_url x
+              tid="${'$'}existing"
+            else
+              am start --windowingMode 5 -f 0x18000000 \
+                -n $packageName/$component \
+                -a ${OpenCodeConnectionService.ACTION_OPEN_SESSION} \
+                --es server_id $serverId --es sessionId $sessionId --es server_url x
+              sleep 2
+              tid=${'$'}(dumpsys activity activities | grep -m1 -E 'Task\{[^}]*#[0-9]+ .*$packagePattern.*mode=freeform' | sed -E 's/.*#([0-9]+).*/\1/')
+            fi
             [ -n "${'$'}tid" ] && cmd activity task resize "${'$'}tid" $left $top $right $bottom
         """.trimIndent()
 

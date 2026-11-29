@@ -3,6 +3,7 @@
     <string name="mini_open_window">Mini window</string>
     <string name="mini_open_session">Open session</string>
     <string name="mini_system_window">System small window</string>
+    <string name="mini_expand">Show details</string>
     <string name="mini_shizuku_not_running">Shizuku is not running; start it first.</string>
     <string name="mini_shizuku_no_permission">Grant Shizuku permission to OC Mobile first.</string>
     <string name="mini_shizuku_failed">Unable to open the system small window: %1$s</string>

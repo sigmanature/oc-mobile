@@ -42,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.composables.icons.lucide.ChevronDown
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.X
 import dev.minios.ocremote.R
@@ -113,7 +114,7 @@ internal fun MiniWindowContent(
                 else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
                 shape = shape,
             )
-            .then(if (expanded) Modifier else Modifier.clickable(onClick = onExpand))
+            .then(if (expanded) Modifier else Modifier.clickable(onClick = onOpenSmallWindow))
             .then(dragModifier),
         shape = shape,
         color = MaterialTheme.colorScheme.surface,
@@ -152,6 +153,15 @@ internal fun MiniWindowContent(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Spacer(Modifier.width(4.dp))
+                    }
+                    if (!expanded) {
+                        IconButton(onClick = onExpand, modifier = Modifier.size(28.dp)) {
+                            Icon(
+                                Lucide.ChevronDown,
+                                contentDescription = stringResource(R.string.mini_expand),
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
                     }
                     IconButton(onClick = onClose, modifier = Modifier.size(28.dp)) {
                         Icon(

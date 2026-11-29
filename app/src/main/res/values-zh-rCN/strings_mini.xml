@@ -3,6 +3,7 @@
     <string name="mini_open_window">小窗</string>
     <string name="mini_open_session">打开会话</string>
     <string name="mini_system_window">系统小窗</string>
+    <string name="mini_expand">展开详情</string>
     <string name="mini_shizuku_not_running">Shizuku 未运行，请先启动它。</string>
     <string name="mini_shizuku_no_permission">请先授予 OC Mobile Shizuku 权限。</string>
     <string name="mini_shizuku_failed">无法打开系统小窗：%1$s</string>
