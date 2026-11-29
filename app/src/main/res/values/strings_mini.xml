@@ -2,6 +2,10 @@
 <resources>
     <string name="mini_open_window">Mini window</string>
     <string name="mini_open_session">Open session</string>
+    <string name="mini_system_window">System small window</string>
+    <string name="mini_shizuku_not_running">Shizuku is not running; start it first.</string>
+    <string name="mini_shizuku_no_permission">Grant Shizuku permission to OC Mobile first.</string>
+    <string name="mini_shizuku_failed">Unable to open the system small window: %1$s</string>
     <string name="mini_close">Close</string>
     <string name="mini_collapse">Collapse</string>
     <string name="mini_overlay_permission_needed">Floating-window permission is off; using Picture-in-Picture. Grant “Display over other apps” to use the resizable window.</string>

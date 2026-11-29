@@ -5,12 +5,14 @@ import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.widget.Toast
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import dev.minios.ocremote.MainActivity
+import dev.minios.ocremote.R
 import dev.minios.ocremote.data.api.OpenCodeApi
 import dev.minios.ocremote.data.api.ServerConnection
 import dev.minios.ocremote.data.repository.EventReducer
@@ -50,6 +52,7 @@ class MiniWindowController @Inject constructor(
         monitor = monitor,
         onStop = ::stopActiveSession,
         onOpen = ::openChat,
+        onOpenSmallWindow = ::openInSystemSmallWindow,
         onClose = ::hide,
     )
 
@@ -100,7 +103,6 @@ class MiniWindowController @Inject constructor(
         val serverId = activeServerId
         val sessionId = activeSessionId
         val config = activeConfig
-        hide()
 
         val intent = Intent(appContext, MainActivity::class.java).apply {
             action = OpenCodeConnectionService.ACTION_OPEN_SESSION
@@ -121,6 +123,44 @@ class MiniWindowController @Inject constructor(
             hide()
             runCatching { appContext.startActivity(intent) }
                 .onFailure { Log.w("MiniWindow", "Unable to open chat", it) }
+        }, 80L)
+    }
+
+    private fun openInSystemSmallWindow() {
+        val serverId = activeServerId
+        val sessionId = activeSessionId
+        if (serverId.isBlank() || sessionId.isBlank()) return
+
+        mainHandler.postDelayed({
+            Log.i(
+                "MiniWindow",
+                "system small window: running=${ShizukuShell.isRunning()} permission=${ShizukuShell.hasPermission()}",
+            )
+            when (val result = SystemSmallWindowLauncher.launch(appContext, serverId, sessionId)) {
+                SmallWindowLaunchResult.Success -> hide()
+                SmallWindowLaunchResult.NotRunning -> {
+                    Toast.makeText(
+                        appContext,
+                        appContext.getString(R.string.mini_shizuku_not_running),
+                        Toast.LENGTH_LONG,
+                    ).show()
+                }
+                SmallWindowLaunchResult.NoPermission -> {
+                    ShizukuShell.requestPermission()
+                    Toast.makeText(
+                        appContext,
+                        appContext.getString(R.string.mini_shizuku_no_permission),
+                        Toast.LENGTH_LONG,
+                    ).show()
+                }
+                is SmallWindowLaunchResult.Failed -> {
+                    Toast.makeText(
+                        appContext,
+                        appContext.getString(R.string.mini_shizuku_failed, result.message),
+                        Toast.LENGTH_LONG,
+                    ).show()
+                }
+            }
         }, 80L)
     }
 

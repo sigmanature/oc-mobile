@@ -1,0 +1,69 @@
+package dev.minios.ocremote.ui.mini
+
+import android.content.Context
+import dev.minios.ocremote.MainActivity
+import dev.minios.ocremote.logging.AppLogger as Log
+import dev.minios.ocremote.service.OpenCodeConnectionService
+
+sealed interface SmallWindowLaunchResult {
+    data object Success : SmallWindowLaunchResult
+    data object NotRunning : SmallWindowLaunchResult
+    data object NoPermission : SmallWindowLaunchResult
+    data class Failed(val message: String) : SmallWindowLaunchResult
+}
+
+/**
+ * Starts MainActivity in Android's freeform window through Shizuku's shell
+ * identity, then resizes the new task. This replaces the blocked hidden-API
+ * reflection path; without Shizuku it returns a typed failure for the caller to
+ * fall back from.
+ */
+object SystemSmallWindowLauncher {
+    private val safeId = Regex("[A-Za-z0-9_-]+")
+
+    fun launch(context: Context, serverId: String, sessionId: String): SmallWindowLaunchResult {
+        if (!ShizukuShell.isRunning()) return SmallWindowLaunchResult.NotRunning
+        if (!ShizukuShell.hasPermission()) return SmallWindowLaunchResult.NoPermission
+        if (!safeId.matches(serverId) || !safeId.matches(sessionId)) {
+            return SmallWindowLaunchResult.Failed("invalid session id")
+        }
+
+        val metrics = context.resources.displayMetrics
+        val left = (metrics.widthPixels * 0.08f).toInt()
+        val top = (metrics.heightPixels * 0.12f).toInt()
+        val right = (metrics.widthPixels * 0.92f).toInt()
+        val bottom = (metrics.heightPixels * 0.74f).toInt()
+        val packageName = context.packageName
+        val component = MainActivity::class.java.name
+        val packagePattern = packageName.replace(".", "\\.")
+        val command = """
+            am start --windowingMode 5 -f 0x18000000 \
+              -n $packageName/$component \
+              -a ${OpenCodeConnectionService.ACTION_OPEN_SESSION} \
+              --es server_id $serverId --es sessionId $sessionId --es server_url x
+            sleep 2
+            tid=${'$'}(dumpsys activity activities | grep -m1 -E 'Task\{[^}]*#[0-9]+ [^}]*$packagePattern' | sed -E 's/.*#([0-9]+).*/\1/')
+            [ -n "${'$'}tid" ] && cmd activity task resize "${'$'}tid" $left $top $right $bottom
+        """.trimIndent()
+
+        return when (val result = ShizukuShell.runCommand(command)) {
+            is ShizukuCommandResult.Success -> {
+                Log.i("MiniWindow", "Shizuku small-window exit=${result.exitCode} out=${result.stdout.take(200)} err=${result.stderr.take(200)}")
+                val failedOutput = result.stdout.contains("Exception") || result.stderr.contains("Exception") ||
+                    result.stdout.contains("Error") || result.stderr.contains("Error")
+                if (result.exitCode == 0 && !failedOutput) {
+                    SmallWindowLaunchResult.Success
+                } else {
+                    SmallWindowLaunchResult.Failed(
+                        result.stderr.ifBlank { result.stdout }.ifBlank { "exit ${result.exitCode}" },
+                    )
+                }
+            }
+            ShizukuCommandResult.NotRunning -> SmallWindowLaunchResult.NotRunning
+            ShizukuCommandResult.NoPermission -> SmallWindowLaunchResult.NoPermission
+            is ShizukuCommandResult.Failure -> SmallWindowLaunchResult.Failed(
+                result.error.message ?: result.error.javaClass.simpleName,
+            )
+        }
+    }
+}

@@ -59,6 +59,7 @@ internal fun MiniWindowContent(
     onCollapse: () -> Unit,
     onStop: () -> Unit,
     onOpen: () -> Unit,
+    onOpenSmallWindow: () -> Unit,
     onClose: () -> Unit,
     onDrag: (Float, Float) -> Unit,
 ) {
@@ -208,6 +209,15 @@ internal fun MiniWindowContent(
                             modifier = Modifier.weight(1f),
                         ) {
                             Text(stringResource(R.string.mini_open_session))
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TextButton(onClick = onOpenSmallWindow) {
+                            Text(stringResource(R.string.mini_system_window))
                         }
                         TextButton(onClick = onCollapse) {
                             Text(stringResource(R.string.mini_collapse))

@@ -25,6 +25,7 @@ class MiniWindowHost(
     private val monitor: MiniSessionMonitor,
     private val onStop: () -> Unit,
     private val onOpen: () -> Unit,
+    private val onOpenSmallWindow: () -> Unit,
     private val onClose: () -> Unit,
 ) {
     private var context: Context? = null
@@ -82,6 +83,7 @@ class MiniWindowHost(
                     onCollapse = { setExpanded(false) },
                     onStop = onStop,
                     onOpen = onOpen,
+                    onOpenSmallWindow = onOpenSmallWindow,
                     onClose = onClose,
                     onDrag = ::moveBy,
                 )

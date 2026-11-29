@@ -131,6 +131,10 @@ dependencies {
     // Maven Central metadata being reachable.
     implementation(files("libs/jsch-0.2.20.jar"))
 
+    // Shizuku (optional ADB-level system window launcher)
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
+
     // Coroutines
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
 
