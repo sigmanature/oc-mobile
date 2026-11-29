@@ -126,7 +126,7 @@ class MiniWindowHost(
 
     private fun createLayoutParams(context: Context): WindowManager.LayoutParams {
         val width = dp(context, if (expandedState.value) EXPANDED_WIDTH_DP else COMPACT_WIDTH_DP)
-        val screenWidth = context.resources.displayMetrics.widthPixels
+        val screenWidth = realDisplayBounds(context).width()
         return WindowManager.LayoutParams(
             width,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -173,10 +173,10 @@ class MiniWindowHost(
         params: WindowManager.LayoutParams,
         viewHeight: Int,
     ) {
-        val metrics = context.resources.displayMetrics
+        val bounds = realDisplayBounds(context)
         val height = if (viewHeight > 0) viewHeight else dp(context, 160)
-        val maxX = (metrics.widthPixels - params.width).coerceAtLeast(0)
-        val maxY = (metrics.heightPixels - height).coerceAtLeast(0)
+        val maxX = (bounds.width() - params.width).coerceAtLeast(0)
+        val maxY = (bounds.height() - height).coerceAtLeast(0)
         params.x = params.x.coerceIn(0, maxX)
         params.y = params.y.coerceIn(0, maxY)
     }

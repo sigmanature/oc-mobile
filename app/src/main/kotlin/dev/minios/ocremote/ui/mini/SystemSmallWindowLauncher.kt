@@ -28,11 +28,11 @@ object SystemSmallWindowLauncher {
             return SmallWindowLaunchResult.Failed("invalid session id")
         }
 
-        val metrics = context.resources.displayMetrics
-        val left = (metrics.widthPixels * 0.08f).toInt()
-        val top = (metrics.heightPixels * 0.12f).toInt()
-        val right = (metrics.widthPixels * 0.92f).toInt()
-        val bottom = (metrics.heightPixels * 0.74f).toInt()
+        val metrics = realDisplayBounds(context)
+        val left = (metrics.width() * 0.08f).toInt()
+        val top = (metrics.height() * 0.12f).toInt()
+        val right = (metrics.width() * 0.92f).toInt()
+        val bottom = (metrics.height() * 0.74f).toInt()
         val packageName = context.packageName
         val component = MainActivity::class.java.name
         val packagePattern = packageName.replace(".", "\\.")
