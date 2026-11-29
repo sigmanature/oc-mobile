@@ -51,7 +51,9 @@ import dev.minios.ocremote.ui.components.SessionCategoryColorKeys
 import dev.minios.ocremote.ui.components.SessionCategoryIconKeys
 import dev.minios.ocremote.ui.components.sessionCategoryColor
 import dev.minios.ocremote.ui.components.sessionCategoryIcon
+import dev.minios.ocremote.ui.mini.openOverlayPermissionSettings
 import dev.minios.ocremote.data.repository.SyncStatus
+import androidx.compose.ui.platform.LocalContext
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -67,6 +69,7 @@ fun SettingsScreen(
     onNavigateToSync: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
+    val context = LocalContext.current
     val currentLanguage by viewModel.appLanguage.collectAsState()
     val currentTheme by viewModel.appTheme.collectAsState()
     val dynamicColor by viewModel.dynamicColor.collectAsState()
@@ -201,6 +204,13 @@ fun SettingsScreen(
                 },
                 leadingContent = { Icon(Lucide.Folder, contentDescription = null) },
                 modifier = Modifier.clickable { showRecentDirectoryCountDialog = true },
+            )
+
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.mini_overlay_permission_title)) },
+                supportingContent = { Text(stringResource(R.string.mini_overlay_permission_desc)) },
+                leadingContent = { Icon(Lucide.PictureInPicture2, contentDescription = null) },
+                modifier = Modifier.clickable { openOverlayPermissionSettings(context) },
             )
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))

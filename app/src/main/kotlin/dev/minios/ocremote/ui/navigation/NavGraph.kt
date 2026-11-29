@@ -1108,6 +1108,9 @@ fun NavGraph(
                         MiniWindowShowResult.NotAttached -> startPip()
                     }
                 },
+                onOpenMiniWindowSettings = {
+                    dev.minios.ocremote.ui.mini.openOverlayPermissionSettings(context)
+                },
                 onOpenServerFile = { directory, href ->
                     val authPassword = sharePickerServers.firstOrNull { it.id == serverId }?.password ?: password
                     navController.navigate(Screen.WorkspaceFiles.createRoute(

@@ -1077,6 +1077,7 @@ fun ChatScreen(
     onOpenInWebView: () -> Unit = {},
     onOpenWorkspace: (directory: String) -> Unit = {},
     onOpenMiniWindow: () -> Unit = {},
+    onOpenMiniWindowSettings: () -> Unit = {},
     onOpenServerFile: (directory: String, href: String) -> Unit = { _, _ -> },
     onManageModels: () -> Unit = {},
     initialSharedAttachments: List<Uri> = emptyList(),
@@ -2090,12 +2091,21 @@ fun ChatScreen(
                     }
                 },
                 actions = {
-                    IconButton(
-                        onClick = {
-                            keyboardController?.hide()
-                            onOpenMiniWindow()
-                        },
-                        enabled = uiState.sessionLoaded,
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .combinedClickable(
+                                enabled = uiState.sessionLoaded,
+                                onClick = {
+                                    keyboardController?.hide()
+                                    onOpenMiniWindow()
+                                },
+                                onLongClick = {
+                                    keyboardController?.hide()
+                                    onOpenMiniWindowSettings()
+                                },
+                            ),
+                        contentAlignment = Alignment.Center,
                     ) {
                         Icon(
                             Lucide.PictureInPicture2,
