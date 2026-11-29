@@ -102,6 +102,9 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalTextToolbar
@@ -1148,6 +1151,7 @@ fun ChatScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
     val context = LocalContext.current
+    val freeformActivity = context.findHostActivity()?.takeIf { it.isInMultiWindowMode }
     val externalUriHandler = androidx.compose.ui.platform.LocalUriHandler.current
     val currentOpenServerFile by rememberUpdatedState(onOpenServerFile)
     val serverFileUriHandler = remember(externalUriHandler, viewModel) {
@@ -2091,6 +2095,14 @@ fun ChatScreen(
                     }
                 },
                 actions = {
+                    if (freeformActivity != null) {
+                        IconButton(onClick = { freeformActivity.finishAndRemoveTask() }) {
+                            Icon(
+                                Lucide.X,
+                                contentDescription = stringResource(R.string.mini_close_window),
+                            )
+                        }
+                    }
                     Box(
                         modifier = Modifier
                             .size(48.dp)
@@ -9438,4 +9450,10 @@ private fun QuestionCard(
             }
         }
     }
+}
+
+private tailrec fun Context.findHostActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findHostActivity()
+    else -> null
 }

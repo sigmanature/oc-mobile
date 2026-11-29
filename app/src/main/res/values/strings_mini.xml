@@ -14,6 +14,7 @@
     <string name="mini_shizuku_status_ready">Authorized</string>
     <string name="mini_shizuku_request_sent">Allow OC Mobile in the Shizuku dialog</string>
     <string name="mini_close">Close</string>
+    <string name="mini_close_window">Close small window</string>
     <string name="mini_collapse">Collapse</string>
     <string name="mini_overlay_permission_needed">Floating-window permission is off; using Picture-in-Picture. Grant “Display over other apps” to use the resizable window.</string>
     <string name="mini_overlay_permission_title">Floating-window permission</string>

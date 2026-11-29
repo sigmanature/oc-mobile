@@ -14,6 +14,7 @@
     <string name="mini_shizuku_status_ready">已授权</string>
     <string name="mini_shizuku_request_sent">请在 Shizuku 弹窗中允许 OC Mobile</string>
     <string name="mini_close">关闭</string>
+    <string name="mini_close_window">关闭小窗</string>
     <string name="mini_collapse">收起</string>
     <string name="mini_overlay_permission_needed">悬浮窗权限未开启，已使用 PiP。授予“显示在其他应用上层”后可使用可放大悬浮窗。</string>
     <string name="mini_overlay_permission_title">悬浮窗权限</string>
