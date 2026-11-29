@@ -1,6 +1,8 @@
 package dev.minios.ocremote.ui.theme
 
 import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
@@ -126,7 +128,9 @@ fun OpenCodeTheme(
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {
-            val window = (view.context as Activity).window
+            // Compose can also be hosted by a Service (floating window), not
+            // only an Activity. Only touch window bars when there is one.
+            val window = view.context.findActivity()?.window ?: return@SideEffect
             // Use surface color for status bar (less jarring than primary)
             window.statusBarColor = colorScheme.surface.toArgb()
             window.navigationBarColor = colorScheme.surface.toArgb()
@@ -142,4 +146,10 @@ fun OpenCodeTheme(
             content = content
         )
     }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
