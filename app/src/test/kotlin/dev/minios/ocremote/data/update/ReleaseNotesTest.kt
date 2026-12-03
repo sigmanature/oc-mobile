@@ -8,8 +8,8 @@ import org.junit.Test
 
 class ReleaseNotesTest {
     private val release = AvailableUpdate("1.13.0", 30,
-        "https://github.com/crim50n/oc-remote/releases/tag/v1.13.0", "dev.minios.ocremote",
-        "https://github.com/crim50n/oc-remote/releases/download/v1.13.0/oc-remote-1.13.0.apk", "a".repeat(64))
+        "https://github.com/sigmanature/oc-mobile/releases/tag/v1.13.0", "dev.minios.ocmobile",
+        "https://github.com/sigmanature/oc-mobile/releases/download/v1.13.0/oc-mobile-1.13.0.apk", "a".repeat(64))
 
     @Test fun notesKeepVerifiedInstallMetadataAndSurviveSerialization() {
         val enriched = UpdatePolicy.withReleaseNotes(release, GitHubReleaseDto("v1.13.0", release.releaseUrl,

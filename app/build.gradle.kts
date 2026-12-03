@@ -15,11 +15,16 @@ android {
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "dev.minios.ocremote"
+        applicationId = "dev.minios.ocmobile"
         minSdk = 26
         targetSdk = 34
         versionCode = 32
         versionName = "1.15.0"
+
+        buildConfigField("String", "UPDATE_REPO_OWNER", "\"sigmanature\"")
+        buildConfigField("String", "UPDATE_REPO_NAME", "\"oc-mobile\"")
+        buildConfigField("String", "UPDATE_ASSET_PREFIX", "\"oc-mobile\"")
+        buildConfigField("String", "UPDATE_PACKAGE_NAME", "\"dev.minios.ocmobile\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

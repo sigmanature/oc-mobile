@@ -39,9 +39,15 @@ import java.security.MessageDigest
 import javax.inject.Inject
 import javax.inject.Singleton
 
-private const val RICH_UPDATE_MANIFEST_URL = "https://github.com/crim50n/oc-remote/releases/latest/download/update.json"
-private const val UPDATE_MANIFEST_URL = "https://raw.githubusercontent.com/crim50n/oc-remote/master/update.json"
-private const val GITHUB_LATEST_RELEASE_URL = "https://api.github.com/repos/crim50n/oc-remote/releases/latest"
+private val RICH_UPDATE_MANIFEST_URL =
+    "https://github.com/${BuildConfig.UPDATE_REPO_OWNER}/${BuildConfig.UPDATE_REPO_NAME}" +
+        "/releases/latest/download/update.json"
+private val UPDATE_MANIFEST_URL =
+    "https://raw.githubusercontent.com/${BuildConfig.UPDATE_REPO_OWNER}/${BuildConfig.UPDATE_REPO_NAME}" +
+        "/master/update.json"
+private val GITHUB_LATEST_RELEASE_URL =
+    "https://api.github.com/repos/${BuildConfig.UPDATE_REPO_OWNER}/${BuildConfig.UPDATE_REPO_NAME}" +
+        "/releases/latest"
 private const val MAX_RESPONSE_BYTES = 64 * 1024L
 private const val MAX_MANIFEST_CHARS = 8 * 1024
 private const val MAX_GITHUB_CHARS = 64 * 1024
@@ -63,6 +69,8 @@ class UpdateRepository @Inject constructor(
     private val notesMutex = Mutex()
 
     suspend fun restore() = operationMutex.withLock {
+        // Debug builds use a different applicationId and cannot install release APKs.
+        if (BuildConfig.DEBUG) return@withLock
         if (_state.value is UpdateState.Downloading || _state.value is UpdateState.ReadyToInstall) return@withLock
         val preferences = dataStore.data.first()
         decodeCachedRelease(preferences[CACHED_RELEASE_KEY])
@@ -71,6 +79,8 @@ class UpdateRepository @Inject constructor(
     }
 
     suspend fun check(manual: Boolean) = operationMutex.withLock {
+        // Debug builds use a different applicationId and cannot install release APKs.
+        if (BuildConfig.DEBUG) return@withLock
         if (_state.value is UpdateState.Downloading || _state.value is UpdateState.ReadyToInstall) return@withLock
         val preferences = dataStore.data.first()
         val now = System.currentTimeMillis()
@@ -173,7 +183,9 @@ class UpdateRepository @Inject constructor(
         val cached = decodeCachedRelease(dataStore.data.first()[CACHED_RELEASE_KEY])
         if (cached?.versionName == release.versionName && cached.releaseNotes != null) return@withLock cached
         require(UpdatePolicy.hasValidReleaseUrl(release))
-        val response = client.get("https://api.github.com/repos/crim50n/oc-remote/releases/tags/v${release.versionName}") {
+        val tagsUrl = "https://api.github.com/repos/${BuildConfig.UPDATE_REPO_OWNER}/" +
+            "${BuildConfig.UPDATE_REPO_NAME}/releases/tags/v${release.versionName}"
+        val response = client.get(tagsUrl) {
             header(HttpHeaders.Accept, "application/vnd.github+json")
             header(HttpHeaders.UserAgent, "OC-Remote/${BuildConfig.VERSION_NAME}")
             timeout { requestTimeoutMillis = UPDATE_TIMEOUT_MS }

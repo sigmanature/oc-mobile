@@ -1,12 +1,14 @@
 package dev.minios.ocremote.data.update
 
+import dev.minios.ocremote.BuildConfig
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 private const val REPOSITORY_HOST = "github.com"
-private const val REPOSITORY_OWNER = "crim50n"
-private const val REPOSITORY_NAME = "oc-remote"
-private const val APPLICATION_ID = "dev.minios.ocremote"
+private val REPOSITORY_OWNER = BuildConfig.UPDATE_REPO_OWNER
+private val REPOSITORY_NAME = BuildConfig.UPDATE_REPO_NAME
+private val APPLICATION_ID = BuildConfig.UPDATE_PACKAGE_NAME
+private val APK_PREFIX = BuildConfig.UPDATE_ASSET_PREFIX
 
 @Serializable
 data class UpdateManifestDto(
@@ -58,7 +60,8 @@ object UpdatePolicy {
     internal fun shouldCheckAutomatically(now: Long, lastCompleted: Long): Boolean =
         lastCompleted <= 0L || kotlin.math.abs(now - lastCompleted) >= 24 * 60 * 60 * 1000L
 
-    const val RELEASE_URL_PREFIX = "https://$REPOSITORY_HOST/$REPOSITORY_OWNER/$REPOSITORY_NAME/releases/tag/"
+    val RELEASE_URL_PREFIX =
+        "https://$REPOSITORY_HOST/$REPOSITORY_OWNER/$REPOSITORY_NAME/releases/tag/"
 
     fun manifestToRelease(dto: UpdateManifestDto): AvailableUpdate? {
         val versionName = dto.versionName.takeIf(::isValidVersionName) ?: return null
@@ -125,7 +128,7 @@ object UpdatePolicy {
 
     private fun expectedApkUrl(versionName: String): String {
         return "https://$REPOSITORY_HOST/$REPOSITORY_OWNER/$REPOSITORY_NAME/releases/download/" +
-            "${releaseTag(versionName)}/oc-remote-$versionName.apk"
+            "${releaseTag(versionName)}/$APK_PREFIX-$versionName.apk"
     }
 
     private fun isValidVersionName(version: String): Boolean {
