@@ -5,6 +5,9 @@
     <string name="mini_system_window">系统小窗</string>
     <string name="mini_expand">展开详情</string>
     <string name="mini_shizuku_not_running">Shizuku 未运行，请先启动它。</string>
+    <string name="mini_shizuku_starting">Shizuku 未运行，正在打开。没有电脑时，在开发者选项里开启「无线调试」，用 Shizuku 的无线调试启动即可。</string>
+    <string name="mini_shizuku_install_hint">未安装 Shizuku，请先安装。</string>
+    <string name="mini_shizuku_resize_lost">Shizuku 已断开，重新启动后才能移动或缩放小窗。</string>
     <string name="mini_shizuku_no_permission">请先授予 OC Mobile Shizuku 权限。</string>
     <string name="mini_shizuku_failed">无法打开系统小窗：%1$s</string>
     <string name="mini_shizuku_title">系统小窗（Shizuku）</string>

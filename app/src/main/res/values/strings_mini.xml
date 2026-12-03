@@ -5,6 +5,9 @@
     <string name="mini_system_window">System small window</string>
     <string name="mini_expand">Show details</string>
     <string name="mini_shizuku_not_running">Shizuku is not running; start it first.</string>
+    <string name="mini_shizuku_starting">Shizuku is not running. Opening it — without a PC, enable Wireless debugging in Developer options and start Shizuku wirelessly.</string>
+    <string name="mini_shizuku_install_hint">Shizuku is not installed; install it first.</string>
+    <string name="mini_shizuku_resize_lost">Shizuku disconnected; restart it to move or resize the small window.</string>
     <string name="mini_shizuku_no_permission">Grant Shizuku permission to OC Mobile first.</string>
     <string name="mini_shizuku_failed">Unable to open the system small window: %1$s</string>
     <string name="mini_shizuku_title">System small window (Shizuku)</string>

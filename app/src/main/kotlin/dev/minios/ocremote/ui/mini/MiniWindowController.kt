@@ -76,6 +76,7 @@ class MiniWindowController @Inject constructor(
     private var activeConfig: ServerConfig? = null
     private var freeformLaunched = false
     private var pendingSmallWindow = false
+    private var pendingSmallWindowAfterShizuku = false
     private var freeformTaskId: String? = null
     private var freeformBounds: Rect? = null
     private var freeformDragBase: Rect? = null
@@ -93,20 +94,47 @@ class MiniWindowController @Inject constructor(
                 val result = ShizukuShell.runCommand(command)
                 if (result is ShizukuCommandResult.Failure) {
                     Log.w("MiniWindow", "freeform resize failed", result.error)
+                } else if (result is ShizukuCommandResult.NotRunning ||
+                    result is ShizukuCommandResult.NoPermission
+                ) {
+                    Log.w("MiniWindow", "freeform resize lost Shizuku access: $result")
+                    mainHandler.post {
+                        Toast.makeText(
+                            appContext,
+                            appContext.getString(R.string.mini_shizuku_resize_lost),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
                 }
                 delay(80L)
             }
         }
         runCatching {
             Shizuku.addRequestPermissionResultListener { _, grantResult ->
-                if (pendingSmallWindow &&
+                val granted =
                     grantResult == android.content.pm.PackageManager.PERMISSION_GRANTED
-                ) {
+                if (granted && (pendingSmallWindow || pendingSmallWindowAfterShizuku)) {
                     pendingSmallWindow = false
+                    pendingSmallWindowAfterShizuku = false
                     mainHandler.post { openInSystemSmallWindow() }
-                } else if (grantResult != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                } else if (!granted) {
                     pendingSmallWindow = false
+                    pendingSmallWindowAfterShizuku = false
                 }
+            }
+        }
+        // A stopped Shizuku server can only be restarted through ADB or root, so
+        // open Shizuku for the user and finish the pending launch as soon as its
+        // binder comes back instead of making them tap the card again.
+        runCatching {
+            Shizuku.addBinderReceivedListenerSticky {
+                if (pendingSmallWindowAfterShizuku && ShizukuShell.hasPermission()) {
+                    pendingSmallWindowAfterShizuku = false
+                    mainHandler.post { openInSystemSmallWindow() }
+                }
+            }
+            Shizuku.addBinderDeadListener {
+                Log.i("MiniWindow", "Shizuku binder died")
             }
         }
     }
@@ -121,6 +149,7 @@ class MiniWindowController @Inject constructor(
         activeConfig = null
         freeformLaunched = false
         pendingSmallWindow = false
+        pendingSmallWindowAfterShizuku = false
         freeformTaskId = null
         freeformBounds = null
         resetFreeformDragState()
@@ -222,6 +251,7 @@ class MiniWindowController @Inject constructor(
             when (val result = SystemSmallWindowLauncher.launch(appContext, serverId, sessionId)) {
                 is SmallWindowLaunchResult.Success -> {
                     freeformLaunched = true
+                    pendingSmallWindowAfterShizuku = false
                     freeformTaskId = result.taskId
                     val bounds = defaultFreeformBounds(appContext)
                     freeformBounds = bounds
@@ -234,14 +264,29 @@ class MiniWindowController @Inject constructor(
                     freeformControlHost.show(visibleBounds(bounds))
                 }
                 SmallWindowLaunchResult.NotRunning -> {
-                    Toast.makeText(
-                        appContext,
-                        appContext.getString(R.string.mini_shizuku_not_running),
-                        Toast.LENGTH_LONG,
-                    ).show()
+                    when (ShizukuShell.status(appContext)) {
+                        ShizukuStatus.NotInstalled -> {
+                            Toast.makeText(
+                                appContext,
+                                appContext.getString(R.string.mini_shizuku_install_hint),
+                                Toast.LENGTH_LONG,
+                            ).show()
+                            ShizukuShell.openShizukuDownload(appContext)
+                        }
+                        else -> {
+                            pendingSmallWindowAfterShizuku = true
+                            Toast.makeText(
+                                appContext,
+                                appContext.getString(R.string.mini_shizuku_starting),
+                                Toast.LENGTH_LONG,
+                            ).show()
+                            ShizukuShell.openShizukuApp(appContext)
+                        }
+                    }
                 }
                 SmallWindowLaunchResult.NoPermission -> {
                     pendingSmallWindow = true
+                    pendingSmallWindowAfterShizuku = false
                     ShizukuShell.requestPermission()
                     Toast.makeText(
                         appContext,
@@ -250,6 +295,7 @@ class MiniWindowController @Inject constructor(
                     ).show()
                 }
                 is SmallWindowLaunchResult.Failed -> {
+                    pendingSmallWindowAfterShizuku = false
                     Toast.makeText(
                         appContext,
                         appContext.getString(R.string.mini_shizuku_failed, result.message),
