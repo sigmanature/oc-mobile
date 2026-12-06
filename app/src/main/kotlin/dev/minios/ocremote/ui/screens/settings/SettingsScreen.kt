@@ -7,6 +7,7 @@ import com.composables.icons.lucide.*
 import dev.minios.ocremote.ui.components.backIcon
 
 import android.os.Build
+import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -56,6 +57,7 @@ import dev.minios.ocremote.ui.mini.ShizukuStatus
 import dev.minios.ocremote.ui.mini.openOverlayPermissionSettings
 import dev.minios.ocremote.data.repository.SyncStatus
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import rikka.shizuku.Shizuku
 import android.widget.Toast
 import java.util.Locale
@@ -74,6 +76,17 @@ fun SettingsScreen(
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var overlayGranted by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                overlayGranted = Settings.canDrawOverlays(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     var shizukuTick by remember { mutableIntStateOf(0) }
     val shizukuStatus = remember(shizukuTick) { ShizukuShell.status(context) }
     DisposableEffect(Unit) {
@@ -227,8 +240,28 @@ fun SettingsScreen(
 
             ListItem(
                 headlineContent = { Text(stringResource(R.string.mini_overlay_permission_title)) },
-                supportingContent = { Text(stringResource(R.string.mini_overlay_permission_desc)) },
-                leadingContent = { Icon(Lucide.PictureInPicture2, contentDescription = null) },
+                supportingContent = {
+                    Text(
+                        stringResource(
+                            if (overlayGranted) {
+                                R.string.mini_overlay_permission_status_granted
+                            } else {
+                                R.string.mini_overlay_permission_status_denied
+                            },
+                        ),
+                    )
+                },
+                leadingContent = {
+                    Icon(
+                        Lucide.PictureInPicture2,
+                        contentDescription = null,
+                        tint = if (overlayGranted) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.error
+                        },
+                    )
+                },
                 modifier = Modifier.clickable { openOverlayPermissionSettings(context) },
             )
 

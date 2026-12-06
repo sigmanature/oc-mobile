@@ -30,6 +30,8 @@
     <string name="mini_collapse">Collapse</string>
     <string name="mini_overlay_permission_needed">Floating-window permission is off; using Picture-in-Picture. Grant “Display over other apps” to use the resizable window.</string>
     <string name="mini_overlay_permission_title">Floating-window permission</string>
+    <string name="mini_overlay_permission_status_granted">Granted</string>
+    <string name="mini_overlay_permission_status_denied">Not granted; tap to allow</string>
     <string name="mini_overlay_permission_desc">Allow the resizable mini window; falls back to Picture-in-Picture when off</string>
     <string name="mini_overlay_permission_failed">Unable to open floating-window permission settings</string>
     <string name="mini_untitled_session">Session</string>

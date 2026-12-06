@@ -30,6 +30,8 @@
     <string name="mini_collapse">收起</string>
     <string name="mini_overlay_permission_needed">悬浮窗权限未开启，已使用 PiP。授予“显示在其他应用上层”后可使用可放大悬浮窗。</string>
     <string name="mini_overlay_permission_title">悬浮窗权限</string>
+    <string name="mini_overlay_permission_status_granted">已授权</string>
+    <string name="mini_overlay_permission_status_denied">未授权，点按授权</string>
     <string name="mini_overlay_permission_desc">用于可放大的悬浮小窗；未授权时回退 PiP</string>
     <string name="mini_overlay_permission_failed">无法打开悬浮窗权限设置</string>
     <string name="mini_untitled_session">会话</string>
