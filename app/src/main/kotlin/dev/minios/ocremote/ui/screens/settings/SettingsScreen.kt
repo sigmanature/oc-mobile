@@ -53,6 +53,7 @@ import dev.minios.ocremote.ui.components.SessionCategoryIconKeys
 import dev.minios.ocremote.ui.components.sessionCategoryColor
 import dev.minios.ocremote.ui.components.sessionCategoryIcon
 import dev.minios.ocremote.ui.mini.FreeformScale
+import dev.minios.ocremote.ui.mini.MiniWindowPrefs
 import dev.minios.ocremote.ui.mini.ShizukuShell
 import dev.minios.ocremote.ui.mini.ShizukuStatus
 import dev.minios.ocremote.ui.mini.openOverlayPermissionSettings
@@ -148,6 +149,7 @@ fun SettingsScreen(
     var showRecentDirectoryCountDialog by remember { mutableStateOf(false) }
     var showReconnectModeDialog by remember { mutableStateOf(false) }
     var showMiniScaleDialog by remember { mutableStateOf(false) }
+    var autoRestoreOverlay by remember { mutableStateOf(MiniWindowPrefs.autoRestoreOverlay(context)) }
     var miniScaleTick by remember { mutableIntStateOf(0) }
     val miniScaleOverride = remember(miniScaleTick) { FreeformScale.override(context) }
     var showHapticPatternDialog by remember { mutableStateOf(false) }
@@ -267,6 +269,31 @@ fun SettingsScreen(
                     )
                 },
                 modifier = Modifier.clickable { openOverlayPermissionSettings(context) },
+            )
+
+            ListItem(
+                headlineContent = {
+                    Text(stringResource(R.string.mini_overlay_auto_restore_title))
+                },
+                supportingContent = {
+                    Text(stringResource(R.string.mini_overlay_auto_restore_desc))
+                },
+                leadingContent = { Icon(Lucide.RefreshCw, contentDescription = null) },
+                trailingContent = {
+                    Switch(
+                        checked = autoRestoreOverlay,
+                        onCheckedChange = {
+                            autoRestoreOverlay = it
+                            MiniWindowPrefs.setAutoRestoreOverlay(context, it)
+                        },
+                        colors = switchColors,
+                    )
+                },
+                modifier = Modifier.clickable {
+                    val next = !autoRestoreOverlay
+                    autoRestoreOverlay = next
+                    MiniWindowPrefs.setAutoRestoreOverlay(context, next)
+                },
             )
 
             ListItem(

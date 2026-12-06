@@ -109,7 +109,8 @@ class MiniWindowController @Inject constructor(
                         MiniSurface.Card -> {
                             if (state.sessionId.isNotBlank() &&
                                 host.isAttached() &&
-                                !host.isVisible()
+                                !host.isVisible() &&
+                                ensureOverlayPermission()
                             ) {
                                 host.show()
                             }
@@ -265,9 +266,29 @@ class MiniWindowController @Inject constructor(
 
     fun canDrawOverlays(): Boolean = Settings.canDrawOverlays(appContext)
 
+    /**
+     * MIUI resets SYSTEM_ALERT_WINDOW to ignore after installs and sometimes
+     * after the app is stopped. When Shizuku is available, restore our own appop
+     * instead of bouncing the user to the system settings every time. The user
+     * can turn this off in Settings.
+     */
+    private fun ensureOverlayPermission(): Boolean {
+        if (Settings.canDrawOverlays(appContext)) return true
+        if (!MiniWindowPrefs.autoRestoreOverlay(appContext)) return false
+        if (!ShizukuShell.isRunning() || !ShizukuShell.hasPermission()) return false
+        val command = "appops set ${appContext.packageName} SYSTEM_ALERT_WINDOW allow"
+        val result = ShizukuShell.runCommand(command)
+        if (result is ShizukuCommandResult.Failure) {
+            Log.w("MiniWindow", "Unable to restore overlay permission", result.error)
+            return false
+        }
+        Log.i("MiniWindow", "restored overlay permission via Shizuku: $result")
+        return Settings.canDrawOverlays(appContext)
+    }
+
     fun show(serverId: String, sessionId: String): MiniWindowShowResult {
         if (sessionId.isBlank()) return MiniWindowShowResult.NotAttached
-        if (!canDrawOverlays()) {
+        if (!ensureOverlayPermission()) {
             presentation.clear()
             host.hide()
             return MiniWindowShowResult.NeedsPermission

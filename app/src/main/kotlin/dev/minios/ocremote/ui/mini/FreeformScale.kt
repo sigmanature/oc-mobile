@@ -3,6 +3,7 @@ package dev.minios.ocremote.ui.mini
 import android.content.Context
 import android.os.Build
 import dev.minios.ocremote.logging.AppLogger as Log
+import kotlinx.coroutines.delay
 
 /**
  * MIUI renders a freeform task's app surface at a visual scale (0.7 on the
@@ -26,6 +27,10 @@ object FreeformScale {
     private const val PREFS = "mini_window_prefs"
     private const val KEY_OVERRIDE = "freeform_scale_override"
     private const val TAG = "MiniWindow"
+
+    // MIUI's freeform visuals are ~0.6-0.7. Anything lower is a transition
+    // animation or a bad match, not a usable geometry scale.
+    private const val MIN_SCALE = 0.4f
 
     @Volatile
     private var probed: Float? = null
@@ -56,7 +61,7 @@ object FreeformScale {
     }
 
     fun updateProbe(value: Float?) {
-        if (value != null && value in 0.1f..1.0f) {
+        if (value != null && value in MIN_SCALE..1.0f) {
             probed = value
             lastProbeAt = System.currentTimeMillis()
             Log.i(TAG, "freeform scale probe=$value")
@@ -89,13 +94,34 @@ object FreeformScale {
             "grep -o 'scale x=[0-9.]*' | head -1"
         val result = ShizukuShell.runCommand(command)
         if (result !is ShizukuCommandResult.Success) return null
-        return Regex("scale x=([0-9.]+)")
-            .find(result.stdout)
+        val first = parseScale(result.stdout) ?: return null
+        // Window transitions animate the task layer (0.25 was observed during a
+        // maximize). Require two matching samples and a sane lower bound so an
+        // animation frame never becomes the geometry scale.
+        delay(250L)
+        val second = readLiveScale(taskId) ?: return null
+        if (kotlin.math.abs(first - second) > 0.02f) {
+            Log.i(TAG, "freeform scale unstable: $first -> $second")
+            return null
+        }
+        return second.takeIf { it in MIN_SCALE..1.0f }
+    }
+
+    private suspend fun readLiveScale(taskId: String): Float? {
+        val command = "dumpsys SurfaceFlinger 2>/dev/null | " +
+            "grep -A3 'Task=$taskId#' | " +
+            "grep -o 'scale x=[0-9.]*' | head -1"
+        val result = ShizukuShell.runCommand(command)
+        if (result !is ShizukuCommandResult.Success) return null
+        return parseScale(result.stdout)
+    }
+
+    private fun parseScale(output: String): Float? =
+        Regex("scale x=([0-9.]+)")
+            .find(output)
             ?.groupValues
             ?.getOrNull(1)
             ?.toFloatOrNull()
-            ?.takeIf { it in 0.1f..1.0f }
-    }
 
     /**
      * Fallback for devices where the task layer is not exposed. The field is
@@ -117,7 +143,7 @@ object FreeformScale {
             ?.groupValues
             ?.getOrNull(1)
             ?.toFloatOrNull()
-        return value?.takeIf { it in 0.1f..1.0f }
+        return value?.takeIf { it in MIN_SCALE..1.0f }
     }
 
     fun lastProbeAgeMs(): Long =

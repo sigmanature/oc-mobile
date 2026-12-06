@@ -34,6 +34,8 @@
     <string name="mini_scale_title">Mini window scale</string>
     <string name="mini_scale_auto">Auto (probe / OEM fallback)</string>
     <string name="mini_overlay_permission_title">Floating-window permission</string>
+    <string name="mini_overlay_auto_restore_title">Auto-restore overlay permission</string>
+    <string name="mini_overlay_auto_restore_desc">Re-grant via Shizuku when MIUI resets it</string>
     <string name="mini_overlay_permission_status_granted">Granted</string>
     <string name="mini_overlay_permission_status_denied">Not granted; tap to allow</string>
     <string name="mini_overlay_permission_desc">Allow the resizable mini window; falls back to Picture-in-Picture when off</string>
