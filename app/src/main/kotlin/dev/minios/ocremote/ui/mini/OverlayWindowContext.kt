@@ -14,11 +14,14 @@ import android.view.WindowManager
  * the display configuration and the matching WindowManager.
  */
 internal fun overlayWindowContext(context: Context, type: Int): Context {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-        return context.createWindowContext(type, null)
-    }
     val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     @Suppress("DEPRECATION")
     val display = windowManager.defaultDisplay
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        // A Service/Application context is not associated with a display, so
+        // createWindowContext(type, options) throws. Pass the display
+        // explicitly (or create a display context first).
+        return context.createWindowContext(display, type, null)
+    }
     return context.createDisplayContext(display)
 }

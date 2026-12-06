@@ -154,7 +154,9 @@ Service context 的 resources / displayMetrics
    - task：dumpsys / Shizuku
    - visible：SurfaceFlinger transform
 3. **overlay 视图用 overlay window context**
-   API30+ 用 `createWindowContext(TYPE_APPLICATION_OVERLAY, null)`；低版本回退 display context。
+   API30+ 用 `createWindowContext(display, TYPE_APPLICATION_OVERLAY, null)`；低版本回退 display context。
+   Service/Application context 没有 display 关联，调用无 display 参数的重载会抛
+   `UnsupportedOperationException: Tried to obtain display from a Context not associated with one`。
 4. **动作发生时重新取**
    不缓存 `displayMetrics`、bounds、scale；比例探测有 2 秒节流。
 5. **跨空间只在显式边界转换**

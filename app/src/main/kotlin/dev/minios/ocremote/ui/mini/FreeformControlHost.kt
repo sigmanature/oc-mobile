@@ -15,6 +15,7 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import dev.minios.ocremote.R
 import dev.minios.ocremote.logging.AppLogger as Log
 import dev.minios.ocremote.ui.theme.OpenCodeTheme
 import kotlin.math.roundToInt
@@ -77,9 +78,6 @@ class FreeformControlHost(
                     onDragStart = onDragStart,
                     onDrag = onDrag,
                     onDragEnd = onDragEnd,
-                    onResizeStart = onResizeStart,
-                    onResize = onResize,
-                    onResizeEnd = onResizeEnd,
                     onPreset = onPreset,
                     onMaximize = onMaximize,
                     onClose = onClose,
@@ -175,8 +173,8 @@ class FreeformControlHost(
 
     /**
      * A grip centred on the visible window's bottom-right corner. Dragging it
-     * uses the same preview-then-commit flow as the toolbar's ⤡ button, but the
-     * gesture now starts where the resized edge actually is.
+     * uses the same preview-then-commit flow as moving, but the gesture starts
+     * where the resized edge actually is.
      */
     fun showResizeHandle(bounds: Rect) {
         val windowManager = windowManager ?: return
@@ -310,6 +308,10 @@ class FreeformControlHost(
         private var lastRawX = 0f
         private var lastRawY = 0f
         private var dragging = false
+
+        init {
+            contentDescription = context.getString(R.string.mini_control_resize)
+        }
 
         override fun onTouchEvent(event: MotionEvent): Boolean {
             when (event.actionMasked) {

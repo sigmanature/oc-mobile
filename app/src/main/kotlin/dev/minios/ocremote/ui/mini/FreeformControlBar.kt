@@ -43,14 +43,10 @@ internal fun FreeformControlBar(
     onDragStart: () -> Unit,
     onDrag: (Float, Float) -> Unit,
     onDragEnd: () -> Unit,
-    onResizeStart: () -> Unit,
-    onResize: (Float, Float) -> Unit,
-    onResizeEnd: () -> Unit,
     onPreset: (FreeformPreset) -> Unit,
     onMaximize: () -> Unit,
     onClose: () -> Unit,
 ) {
-    val resizeDescription = stringResource(R.string.mini_control_resize)
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surface,
@@ -100,28 +96,6 @@ internal fun FreeformControlBar(
             }
             CompactButton("↘", stringResource(R.string.mini_control_bottom_right)) {
                 onPreset(FreeformPreset.BottomRight)
-            }
-
-            // Resize uses the same preview-then-commit flow as moving: dragging
-            // only updates an outline, so the ChatScreen is not relaid out for
-            // every pointer event.
-            Box(
-                modifier = Modifier
-                    .size(34.dp)
-                    .semantics { contentDescription = resizeDescription }
-                    .pointerInput(Unit) {
-                        detectDragGestures(
-                            onDragStart = { onResizeStart() },
-                            onDragEnd = onResizeEnd,
-                            onDragCancel = onResizeEnd,
-                        ) { change, dragAmount ->
-                            change.consume()
-                            onResize(dragAmount.x, dragAmount.y)
-                        }
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                Text("⤡", fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
 
             CompactButton("⛶", stringResource(R.string.mini_control_maximize)) {
