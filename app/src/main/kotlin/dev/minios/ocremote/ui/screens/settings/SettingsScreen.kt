@@ -52,6 +52,7 @@ import dev.minios.ocremote.ui.components.SessionCategoryColorKeys
 import dev.minios.ocremote.ui.components.SessionCategoryIconKeys
 import dev.minios.ocremote.ui.components.sessionCategoryColor
 import dev.minios.ocremote.ui.components.sessionCategoryIcon
+import dev.minios.ocremote.ui.mini.FreeformScale
 import dev.minios.ocremote.ui.mini.ShizukuShell
 import dev.minios.ocremote.ui.mini.ShizukuStatus
 import dev.minios.ocremote.ui.mini.openOverlayPermissionSettings
@@ -146,6 +147,9 @@ fun SettingsScreen(
     var showMessageHistoryResponseLimitDialog by remember { mutableStateOf(false) }
     var showRecentDirectoryCountDialog by remember { mutableStateOf(false) }
     var showReconnectModeDialog by remember { mutableStateOf(false) }
+    var showMiniScaleDialog by remember { mutableStateOf(false) }
+    var miniScaleTick by remember { mutableIntStateOf(0) }
+    val miniScaleOverride = remember(miniScaleTick) { FreeformScale.override(context) }
     var showHapticPatternDialog by remember { mutableStateOf(false) }
     var showTerminalFontSizeDialog by remember { mutableStateOf(false) }
     var showImageMaxSideDialog by remember { mutableStateOf(false) }
@@ -263,6 +267,18 @@ fun SettingsScreen(
                     )
                 },
                 modifier = Modifier.clickable { openOverlayPermissionSettings(context) },
+            )
+
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.mini_scale_title)) },
+                supportingContent = {
+                    Text(
+                        miniScaleOverride?.toString()
+                            ?: stringResource(R.string.mini_scale_auto),
+                    )
+                },
+                leadingContent = { Icon(Lucide.Scaling, contentDescription = null) },
+                modifier = Modifier.clickable { showMiniScaleDialog = true },
             )
 
             ListItem(
@@ -853,6 +869,26 @@ fun SettingsScreen(
                     showReconnectModeDialog = false
                 },
                 onDismiss = { showReconnectModeDialog = false }
+            )
+        }
+
+        if (showMiniScaleDialog) {
+            SettingsPickerDialog(
+                title = stringResource(R.string.mini_scale_title),
+                options = listOf(
+                    "auto" to stringResource(R.string.mini_scale_auto),
+                    "0.7" to "0.7",
+                    "0.8" to "0.8",
+                    "0.9" to "0.9",
+                    "1.0" to "1.0",
+                ),
+                selectedKey = miniScaleOverride?.toString() ?: "auto",
+                onSelect = { key ->
+                    FreeformScale.setOverride(context, key.toFloatOrNull())
+                    miniScaleTick++
+                    showMiniScaleDialog = false
+                },
+                onDismiss = { showMiniScaleDialog = false },
             )
         }
 

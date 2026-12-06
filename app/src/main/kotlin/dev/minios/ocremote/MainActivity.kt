@@ -246,6 +246,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         if (isInMultiWindowMode) {
             miniWindowController.registerFreeformActivity(this)
+            miniWindowController.refreshFreeformScale()
         }
         if (updateCheckJob?.isActive != true) {
             updateCheckJob = lifecycleScope.launch {

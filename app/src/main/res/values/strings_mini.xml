@@ -23,12 +23,16 @@
     <string name="mini_control_bottom_left">Move to bottom left</string>
     <string name="mini_control_bottom_right">Move to bottom right</string>
     <string name="mini_control_close">Close system small window</string>
+    <string name="mini_control_resize">Drag to resize</string>
+    <string name="mini_control_maximize">Maximize or restore</string>
     <string name="mini_control_close_failed">Unable to close the system small window</string>
     <string name="mini_shizuku_request_sent">Allow OC Mobile in the Shizuku dialog</string>
     <string name="mini_close">Close</string>
     <string name="mini_close_window">Close small window</string>
     <string name="mini_collapse">Collapse</string>
     <string name="mini_overlay_permission_needed">Floating-window permission is off; using Picture-in-Picture. Grant “Display over other apps” to use the resizable window.</string>
+    <string name="mini_scale_title">Mini window scale</string>
+    <string name="mini_scale_auto">Auto (probe / OEM fallback)</string>
     <string name="mini_overlay_permission_title">Floating-window permission</string>
     <string name="mini_overlay_permission_status_granted">Granted</string>
     <string name="mini_overlay_permission_status_denied">Not granted; tap to allow</string>

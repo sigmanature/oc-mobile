@@ -86,6 +86,13 @@
 - SLM 增加“最大化”预设：工作区全尺寸（保留系统栏）。
 - 记住最大化前的 bounds，再点一次还原。
 
+### 4.5 已实现（2026-12-06）
+
+- `FreeformScale`：手动覆盖 → dumpsys 探测 → 厂商回退；启动后和从最近任务返回时重新探测
+- `FreeformControlBar`：⠿ 移动、⤡ 自由缩放（预览框，松手提交）、⛶ 最大化/还原
+- 预设改为“可见窗口比例”，横屏单独一套比例；旋转时保留宽度、压低高度并重新 clamp
+- 附带修复 `OpenCodeConnectionService`：`startForegroundService` 后先 `startForeground`，再做 SSH/网络，避免隧道超时触发 service ANR
+
 ## 5. 回归测试清单（每次改小窗必跑）
 
 1. **B 站视频横竖屏**：打开 B 站 → 播放视频 → 旋转横屏/竖屏 → 检查小窗是否遮挡播放控件、字幕、评论区输入框。

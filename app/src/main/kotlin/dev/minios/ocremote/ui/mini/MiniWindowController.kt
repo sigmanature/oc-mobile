@@ -1,8 +1,10 @@
 package dev.minios.ocremote.ui.mini
 
 import android.app.Activity
+import android.content.ComponentCallbacks
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
@@ -66,7 +68,11 @@ class MiniWindowController @Inject constructor(
         onDragStart = ::beginFreeformDrag,
         onDrag = ::moveFreeformBy,
         onDragEnd = ::finishFreeformDrag,
+        onResizeStart = ::beginFreeformResize,
+        onResize = ::resizeFreeformBy,
+        onResizeEnd = ::finishFreeformResize,
         onPreset = ::applyFreeformPreset,
+        onMaximize = ::toggleFreeformMaximize,
         onClose = ::closeFreeformWindow,
     )
     private val resizeChannel = Channel<Rect>(Channel.CONFLATED)
@@ -83,6 +89,11 @@ class MiniWindowController @Inject constructor(
     private var freeformDragPending: Rect? = null
     private var freeformDragDx: Float = 0f
     private var freeformDragDy: Float = 0f
+    private var freeformResizeBase: Rect? = null
+    private var freeformResizePending: Rect? = null
+    private var freeformResizeDx: Float = 0f
+    private var freeformResizeDy: Float = 0f
+    private var freeformMaximizedFrom: Rect? = null
     private var freeformActivityRef: WeakReference<Activity>? = null
 
     init {
@@ -137,6 +148,19 @@ class MiniWindowController @Inject constructor(
                 Log.i("MiniWindow", "Shizuku binder died")
             }
         }
+        // Freeform tasks do not relayout themselves on rotation. Observe the
+        // process configuration so the window can keep its width and trim the
+        // height for landscape instead of being clipped by the system bars.
+        runCatching {
+            appContext.registerComponentCallbacks(object : ComponentCallbacks {
+                override fun onConfigurationChanged(newConfig: Configuration) {
+                    if (freeformTaskId == null) return
+                    mainHandler.postDelayed({ onFreeformConfigurationChanged() }, 300L)
+                }
+
+                override fun onLowMemory() = Unit
+            })
+        }
     }
 
     fun attach(context: Context) {
@@ -153,11 +177,32 @@ class MiniWindowController @Inject constructor(
         freeformTaskId = null
         freeformBounds = null
         resetFreeformDragState()
+        resetFreeformResizeState()
+        freeformMaximizedFrom = null
         freeformActivityRef = null
     }
 
     fun registerFreeformActivity(activity: Activity) {
         freeformActivityRef = WeakReference(activity)
+    }
+
+    /**
+     * The system can take a freeform task over (recents, MIUI's own window
+     * manager) and change the visual scale without telling the app. Re-probe
+     * whenever the freeform activity resumes so later presets use the current
+     * value instead of a stale one. Best-effort: a failed probe keeps the
+     * previous scale.
+     */
+    fun refreshFreeformScale() {
+        if (freeformTaskId == null) return
+        if (FreeformScale.override(appContext) != null) return
+        scope.launch {
+            val value = FreeformScale.probe(appContext) ?: return@launch
+            FreeformScale.updateProbe(value)
+            mainHandler.post {
+                freeformBounds?.let { freeformControlHost.anchorTo(visibleBounds(it)) }
+            }
+        }
     }
 
     /**
@@ -169,6 +214,8 @@ class MiniWindowController @Inject constructor(
         freeformTaskId = null
         freeformBounds = null
         resetFreeformDragState()
+        resetFreeformResizeState()
+        freeformMaximizedFrom = null
         freeformActivityRef = null
         if (!freeformLaunched) return
         freeformLaunched = false
@@ -262,6 +309,7 @@ class MiniWindowController @Inject constructor(
                     )
                     hide()
                     freeformControlHost.show(visibleBounds(bounds))
+                    mainHandler.postDelayed({ refreshFreeformScale() }, 1500L)
                 }
                 SmallWindowLaunchResult.NotRunning -> {
                     when (ShizukuShell.status(appContext)) {
@@ -313,8 +361,17 @@ class MiniWindowController @Inject constructor(
         freeformDragDy = 0f
     }
 
+    private fun resetFreeformResizeState() {
+        freeformResizeBase = null
+        freeformResizePending = null
+        freeformResizeDx = 0f
+        freeformResizeDy = 0f
+    }
+
     private fun beginFreeformDrag() {
         val base = freeformBounds ?: defaultFreeformBounds(appContext)
+        // A manual move makes a previously saved maximize rect obsolete.
+        freeformMaximizedFrom = null
         freeformDragBase = base
         freeformDragPending = base
         freeformDragDx = 0f
@@ -349,64 +406,191 @@ class MiniWindowController @Inject constructor(
         freeformControlHost.anchorTo(visibleBounds(pending))
     }
 
+    /**
+     * Resize follows the same preview-then-commit rule as moving: the outline
+     * follows the finger and the ChatScreen is resized once on release. This is
+     * deliberately kept separate from preset sizing so future window hosts can
+     * reuse the same gesture model.
+     */
+    private fun beginFreeformResize() {
+        val base = freeformBounds ?: defaultFreeformBounds(appContext)
+        freeformMaximizedFrom = null
+        freeformResizeBase = base
+        freeformResizePending = base
+        freeformResizeDx = 0f
+        freeformResizeDy = 0f
+        freeformControlHost.showDragPreview(visibleBounds(base))
+    }
+
+    private fun resizeFreeformBy(dx: Float, dy: Float) {
+        val base = freeformResizeBase ?: return
+        freeformResizeDx += dx
+        freeformResizeDy += dy
+        val workArea = realDisplayWorkArea(appContext)
+        val baseVisible = visibleBounds(base)
+        val density = appContext.resources.displayMetrics.density
+        val minWidth = (240 * density).toInt().coerceAtMost(workArea.width())
+        val minHeight = (180 * density).toInt().coerceAtMost(workArea.height())
+        val width = (baseVisible.width() + freeformResizeDx.toInt())
+            .coerceIn(minWidth, workArea.width())
+        val height = (baseVisible.height() + freeformResizeDy.toInt())
+            .coerceIn(minHeight, workArea.height())
+        val left = baseVisible.left.coerceIn(
+            workArea.left,
+            (workArea.right - width).coerceAtLeast(workArea.left),
+        )
+        val top = baseVisible.top.coerceIn(
+            workArea.top,
+            (workArea.bottom - height).coerceAtLeast(workArea.top),
+        )
+        val visible = Rect(left, top, left + width, top + height)
+        val pending = allocationForVisible(visible)
+        freeformResizePending = pending
+        freeformControlHost.updateDragPreview(visible)
+    }
+
+    private fun finishFreeformResize() {
+        freeformControlHost.hideDragPreview()
+        val pending = freeformResizePending
+        resetFreeformResizeState()
+        if (pending == null) {
+            freeformBounds?.let { freeformControlHost.anchorTo(visibleBounds(it)) }
+            return
+        }
+        requestFreeformBounds(pending)
+        freeformControlHost.anchorTo(visibleBounds(pending))
+    }
+
     private fun applyFreeformPreset(preset: FreeformPreset) {
         val workArea = realDisplayWorkArea(appContext)
         val current = freeformBounds ?: defaultFreeformBounds(appContext)
         val density = appContext.resources.displayMetrics.density
         val margin = (12 * density).toInt()
-        val scale = freeformContentScale()
-        var width = current.width()
-        var height = current.height()
-        var left = current.left
-        var top = current.top
+        val landscape = workArea.width() > workArea.height()
+        val currentVisible = visibleBounds(current)
+        var width = currentVisible.width().coerceAtMost(workArea.width())
+        var height = currentVisible.height().coerceAtMost(workArea.height())
+        var left = currentVisible.left
+        var top = currentVisible.top
 
-        // Size presets operate on the task bounds; corner presets position the
-        // window that is actually visible, which is scaled inside those bounds.
-        val visibleWidth = (width * scale).toInt().coerceAtMost(workArea.width())
-        val visibleHeight = (height * scale).toInt().coerceAtMost(workArea.height())
-
+        // Presets are expressed in visible-window units, then converted to task
+        // allocation with the current visual scale. This keeps S/M/L and corners
+        // meaningful even when the system changes the freeform scale.
         when (preset) {
-            FreeformPreset.Small -> {
-                width = (workArea.width() * 0.60f).toInt()
-                height = (workArea.height() * 0.45f).toInt()
-            }
-            FreeformPreset.Medium -> {
-                width = (workArea.width() * 0.75f).toInt()
-                height = (workArea.height() * 0.60f).toInt()
-            }
+            FreeformPreset.Small,
+            FreeformPreset.Medium,
             FreeformPreset.Large -> {
-                width = (workArea.width() * 0.88f).toInt()
-                height = (workArea.height() * 0.75f).toInt()
+                val fractions = presetFractions(preset, landscape)
+                width = (workArea.width() * fractions.first).toInt()
+                height = (workArea.height() * fractions.second).toInt()
             }
             FreeformPreset.TopLeft -> {
                 left = workArea.left + margin
                 top = workArea.top + margin
             }
             FreeformPreset.TopRight -> {
-                left = workArea.right - margin - visibleWidth
+                left = workArea.right - margin - width
                 top = workArea.top + margin
             }
             FreeformPreset.BottomLeft -> {
                 left = workArea.left + margin
-                top = workArea.bottom - margin - visibleHeight
+                top = workArea.bottom - margin - height
             }
             FreeformPreset.BottomRight -> {
-                left = workArea.right - margin - visibleWidth
-                top = workArea.bottom - margin - visibleHeight
+                left = workArea.right - margin - width
+                top = workArea.bottom - margin - height
             }
         }
 
-        val target = clampAllocationToVisible(
-            Rect(left, top, left + width, top + height),
-            workArea,
-        )
+        val visible = clampVisible(Rect(left, top, left + width, top + height), workArea)
+        val target = allocationForVisible(visible)
+        freeformMaximizedFrom = null
         Log.i(
             "MiniWindow",
-            "preset=$preset area=$workArea alloc=$target visible=${visibleBounds(target)} " +
-                "scale=$scale task=$freeformTaskId",
+            "preset=$preset landscape=$landscape area=$workArea alloc=$target " +
+                "visible=$visible scale=${FreeformScale.current(appContext)} task=$freeformTaskId",
         )
         requestFreeformBounds(target)
-        freeformControlHost.anchorTo(visibleBounds(target))
+        freeformControlHost.anchorTo(visible)
+    }
+
+    /**
+     * Portrait and landscape need different shapes, not the same aspect ratio.
+     * In landscape the window should stay wide (the chat is a vertical list, but
+     * the composer and toolbars need horizontal room) and the height should be
+     * reduced so it does not run under the navigation bar.
+     */
+    private fun presetFractions(
+        preset: FreeformPreset,
+        landscape: Boolean,
+    ): Pair<Float, Float> = if (landscape) {
+        when (preset) {
+            FreeformPreset.Small -> 0.62f to 0.48f
+            FreeformPreset.Medium -> 0.80f to 0.62f
+            else -> 0.94f to 0.78f
+        }
+    } else {
+        when (preset) {
+            FreeformPreset.Small -> 0.55f to 0.38f
+            FreeformPreset.Medium -> 0.72f to 0.55f
+            else -> 0.90f to 0.72f
+        }
+    }
+
+    private fun toggleFreeformMaximize() {
+        val workArea = realDisplayWorkArea(appContext)
+        val saved = freeformMaximizedFrom
+        if (saved == null) {
+            freeformMaximizedFrom = freeformBounds ?: defaultFreeformBounds(appContext)
+            val density = appContext.resources.displayMetrics.density
+            // Leave room above the window for the control bar to dock.
+            val reserve = (56 * density).toInt()
+                .coerceAtMost(workArea.height() / 4)
+            val visible = Rect(
+                workArea.left,
+                workArea.top + reserve,
+                workArea.right,
+                workArea.bottom,
+            )
+            val target = allocationForVisible(visible)
+            requestFreeformBounds(target)
+            freeformControlHost.anchorTo(visible)
+        } else {
+            freeformMaximizedFrom = null
+            requestFreeformBounds(saved)
+            freeformControlHost.anchorTo(visibleBounds(saved))
+        }
+    }
+
+    /**
+     * Freeform tasks keep their old bounds when the display rotates. Preserve
+     * the visible width and trim the height in landscape so the window becomes
+     * a wide strip instead of a letterboxed column; then clamp it back into the
+     * new work area (status/navigation bars swap sides on rotation).
+     */
+    private fun onFreeformConfigurationChanged() {
+        if (!freeformLaunched) return
+        val current = freeformBounds ?: return
+        val workArea = realDisplayWorkArea(appContext)
+        val visible = visibleBounds(current)
+        val landscape = workArea.width() > workArea.height()
+        val width = visible.width().coerceAtMost(workArea.width())
+        var height = visible.height().coerceAtMost(workArea.height())
+        if (landscape) {
+            height = height.coerceAtMost((workArea.height() * 0.85f).toInt())
+        }
+        val target = clampVisible(
+            Rect(visible.left, visible.top, visible.left + width, visible.top + height),
+            workArea,
+        )
+        val allocation = allocationForVisible(target)
+        Log.i(
+            "MiniWindow",
+            "rotation landscape=$landscape area=$workArea visible=$target alloc=$allocation",
+        )
+        requestFreeformBounds(allocation)
+        freeformControlHost.anchorTo(target)
+        refreshFreeformScale()
     }
 
     private fun requestFreeformBounds(bounds: Rect) {
@@ -415,13 +599,38 @@ class MiniWindowController @Inject constructor(
     }
 
     private fun visibleBounds(allocation: Rect): Rect {
-        val scale = freeformContentScale()
+        val scale = FreeformScale.current(appContext)
         return Rect(
             allocation.left,
             allocation.top,
             allocation.left + (allocation.width() * scale).toInt().coerceAtLeast(1),
             allocation.top + (allocation.height() * scale).toInt().coerceAtLeast(1),
         )
+    }
+
+    /** Converts a visible-window rect into the task allocation MIUI expects. */
+    private fun allocationForVisible(visible: Rect): Rect {
+        val scale = FreeformScale.current(appContext).coerceIn(0.1f, 1f)
+        return Rect(
+            visible.left,
+            visible.top,
+            visible.left + (visible.width() / scale).toInt().coerceAtLeast(1),
+            visible.top + (visible.height() / scale).toInt().coerceAtLeast(1),
+        )
+    }
+
+    private fun clampVisible(visible: Rect, workArea: Rect): Rect {
+        val width = visible.width().coerceIn(1, workArea.width())
+        val height = visible.height().coerceIn(1, workArea.height())
+        val left = visible.left.coerceIn(
+            workArea.left,
+            (workArea.right - width).coerceAtLeast(workArea.left),
+        )
+        val top = visible.top.coerceIn(
+            workArea.top,
+            (workArea.bottom - height).coerceAtLeast(workArea.top),
+        )
+        return Rect(left, top, left + width, top + height)
     }
 
     private fun clampAllocationToVisible(allocation: Rect, workArea: Rect): Rect {

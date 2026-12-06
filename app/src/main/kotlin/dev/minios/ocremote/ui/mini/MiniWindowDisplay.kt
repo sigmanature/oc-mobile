@@ -44,13 +44,3 @@ internal fun realDisplayWorkArea(context: Context): Rect {
     }
     return bounds
 }
-
-/**
- * MIUI renders the app surface at 70% inside a freeform task, anchored at the
- * task's top-left. The task bounds are therefore larger than the window the
- * user sees, and corner placement has to compensate or the visible window
- * stops short of the screen edges. Verified on MIUI 15 / Android 15; other
- * implementations draw 1:1.
- */
-internal fun freeformContentScale(): Float =
-    if (Build.MANUFACTURER.equals("Xiaomi", ignoreCase = true)) 0.7f else 1f

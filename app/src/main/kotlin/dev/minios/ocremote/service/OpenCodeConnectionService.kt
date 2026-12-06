@@ -276,6 +276,11 @@ class OpenCodeConnectionService : Service() {
             }
         }
 
+        // A startForegroundService() caller requires startForeground() within a
+        // few seconds. Do it before any network/SSH work, otherwise a slow
+        // tunnel makes the service ANR instead of reporting the failure.
+        ensureForegroundStarted()
+
         // Read server details from intent and connect
         val serverId = intent?.getStringExtra("server_id")
         val serverUrl = intent?.getStringExtra("server_url")

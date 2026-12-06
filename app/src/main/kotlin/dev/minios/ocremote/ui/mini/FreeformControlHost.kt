@@ -34,7 +34,11 @@ class FreeformControlHost(
     private val onDragStart: () -> Unit,
     private val onDrag: (Float, Float) -> Unit,
     private val onDragEnd: () -> Unit,
+    private val onResizeStart: () -> Unit,
+    private val onResize: (Float, Float) -> Unit,
+    private val onResizeEnd: () -> Unit,
     private val onPreset: (FreeformPreset) -> Unit,
+    private val onMaximize: () -> Unit,
     private val onClose: () -> Unit,
 ) {
     private var windowManager: WindowManager? = null
@@ -66,7 +70,11 @@ class FreeformControlHost(
                     onDragStart = onDragStart,
                     onDrag = onDrag,
                     onDragEnd = onDragEnd,
+                    onResizeStart = onResizeStart,
+                    onResize = onResize,
+                    onResizeEnd = onResizeEnd,
                     onPreset = onPreset,
+                    onMaximize = onMaximize,
                     onClose = onClose,
                 )
             }
