@@ -64,12 +64,44 @@ object FreeformScale {
     }
 
     /**
-     * Reads the last TaskSnapshot for this package in freeform mode. The field
-     * is primarily used for recents thumbnails, so this is best-effort: it can
-     * be stale or absent, in which case we keep the previous value.
+     * Reads the real composited scale from SurfaceFlinger's task layer. This is
+     * the only authoritative source: `dumpsys window` only exposes the recents
+     * TaskSnapshot scale, which can differ from the live window (0.7 vs 0.598
+     * was observed after rotating).
      */
-    suspend fun probe(context: Context): Float? {
+    suspend fun probe(context: Context, taskId: String?): Float? {
         if (!ShizukuShell.isRunning() || !ShizukuShell.hasPermission()) return null
+        val live = taskId?.let { probeLive(it) }
+        if (live != null) {
+            Log.i(TAG, "freeform scale live=$live task=$taskId")
+            return live
+        }
+        val snapshot = probeSnapshot(context)
+        if (snapshot != null) {
+            Log.i(TAG, "freeform scale snapshot=$snapshot task=$taskId")
+        }
+        return snapshot
+    }
+
+    private suspend fun probeLive(taskId: String): Float? {
+        val command = "dumpsys SurfaceFlinger 2>/dev/null | " +
+            "grep -A3 'Task=$taskId#' | " +
+            "grep -o 'scale x=[0-9.]*' | head -1"
+        val result = ShizukuShell.runCommand(command)
+        if (result !is ShizukuCommandResult.Success) return null
+        return Regex("scale x=([0-9.]+)")
+            .find(result.stdout)
+            ?.groupValues
+            ?.getOrNull(1)
+            ?.toFloatOrNull()
+            ?.takeIf { it in 0.1f..1.0f }
+    }
+
+    /**
+     * Fallback for devices where the task layer is not exposed. The field is
+     * primarily used for recents thumbnails, so it can be stale or absent.
+     */
+    private suspend fun probeSnapshot(context: Context): Float? {
         val packageName = context.packageName.replace(".", "\\.")
         val command = "dumpsys window windows | " +
             "grep \"mTopActivityComponent=$packageName/\" | " +

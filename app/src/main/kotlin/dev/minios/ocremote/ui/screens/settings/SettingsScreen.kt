@@ -877,6 +877,7 @@ fun SettingsScreen(
                 title = stringResource(R.string.mini_scale_title),
                 options = listOf(
                     "auto" to stringResource(R.string.mini_scale_auto),
+                    "0.6" to "0.6",
                     "0.7" to "0.7",
                     "0.8" to "0.8",
                     "0.9" to "0.9",

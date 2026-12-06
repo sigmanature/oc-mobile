@@ -85,6 +85,7 @@ class MiniWindowController @Inject constructor(
     private var pendingSmallWindowAfterShizuku = false
     private var freeformTaskId: String? = null
     private var freeformBounds: Rect? = null
+    private var freeformTargetVisible: Rect? = null
     private var freeformDragBase: Rect? = null
     private var freeformDragPending: Rect? = null
     private var freeformDragDx: Float = 0f
@@ -176,6 +177,7 @@ class MiniWindowController @Inject constructor(
         pendingSmallWindowAfterShizuku = false
         freeformTaskId = null
         freeformBounds = null
+        freeformTargetVisible = null
         resetFreeformDragState()
         resetFreeformResizeState()
         freeformMaximizedFrom = null
@@ -194,13 +196,21 @@ class MiniWindowController @Inject constructor(
      * previous scale.
      */
     fun refreshFreeformScale() {
-        if (freeformTaskId == null) return
+        val taskId = freeformTaskId ?: return
         if (FreeformScale.override(appContext) != null) return
         scope.launch {
-            val value = FreeformScale.probe(appContext) ?: return@launch
+            val before = FreeformScale.current(appContext)
+            val value = FreeformScale.probe(appContext, taskId) ?: return@launch
             FreeformScale.updateProbe(value)
+            if (kotlin.math.abs(value - before) < 0.005f) return@launch
+            // The task bounds were computed with the old scale, so the visible
+            // window no longer matches the intended size. Re-apply the last
+            // visible target with the corrected scale.
+            val target = freeformTargetVisible ?: return@launch
+            val allocation = allocationForVisible(target)
             mainHandler.post {
-                freeformBounds?.let { freeformControlHost.anchorTo(visibleBounds(it)) }
+                requestFreeformBounds(allocation)
+                freeformControlHost.anchorTo(target)
             }
         }
     }
@@ -213,6 +223,7 @@ class MiniWindowController @Inject constructor(
         freeformControlHost.hide()
         freeformTaskId = null
         freeformBounds = null
+        freeformTargetVisible = null
         resetFreeformDragState()
         resetFreeformResizeState()
         freeformMaximizedFrom = null
@@ -302,6 +313,7 @@ class MiniWindowController @Inject constructor(
                     freeformTaskId = result.taskId
                     val bounds = defaultFreeformBounds(appContext)
                     freeformBounds = bounds
+                    freeformTargetVisible = visibleBounds(bounds)
                     Log.i(
                         "MiniWindow",
                         "freeform launched task=${result.taskId} alloc=$bounds " +
@@ -402,6 +414,7 @@ class MiniWindowController @Inject constructor(
             freeformBounds?.let { freeformControlHost.anchorTo(visibleBounds(it)) }
             return
         }
+        freeformTargetVisible = visibleBounds(pending)
         requestFreeformBounds(pending)
         freeformControlHost.anchorTo(visibleBounds(pending))
     }
@@ -457,6 +470,7 @@ class MiniWindowController @Inject constructor(
             freeformBounds?.let { freeformControlHost.anchorTo(visibleBounds(it)) }
             return
         }
+        freeformTargetVisible = visibleBounds(pending)
         requestFreeformBounds(pending)
         freeformControlHost.anchorTo(visibleBounds(pending))
     }
@@ -503,6 +517,7 @@ class MiniWindowController @Inject constructor(
         }
 
         val visible = clampVisible(Rect(left, top, left + width, top + height), workArea)
+        freeformTargetVisible = visible
         val target = allocationForVisible(visible)
         freeformMaximizedFrom = null
         Log.i(
@@ -552,11 +567,13 @@ class MiniWindowController @Inject constructor(
                 workArea.right,
                 workArea.bottom,
             )
+            freeformTargetVisible = visible
             val target = allocationForVisible(visible)
             requestFreeformBounds(target)
             freeformControlHost.anchorTo(visible)
         } else {
             freeformMaximizedFrom = null
+            freeformTargetVisible = visibleBounds(saved)
             requestFreeformBounds(saved)
             freeformControlHost.anchorTo(visibleBounds(saved))
         }
@@ -574,6 +591,31 @@ class MiniWindowController @Inject constructor(
         val workArea = realDisplayWorkArea(appContext)
         val visible = visibleBounds(current)
         val landscape = workArea.width() > workArea.height()
+
+        // A maximized window should stay maximized across rotation; applying the
+        // "preserve width" rule would turn it into a half-width strip in
+        // landscape because the portrait width is smaller than the new area.
+        if (freeformMaximizedFrom != null) {
+            val density = appContext.resources.displayMetrics.density
+            val reserve = (56 * density).toInt().coerceAtMost(workArea.height() / 4)
+            val maximized = Rect(
+                workArea.left,
+                workArea.top + reserve,
+                workArea.right,
+                workArea.bottom,
+            )
+            freeformTargetVisible = maximized
+            val allocation = allocationForVisible(maximized)
+            Log.i(
+                "MiniWindow",
+                "rotation maximized landscape=$landscape area=$workArea visible=$maximized",
+            )
+            requestFreeformBounds(allocation)
+            freeformControlHost.anchorTo(maximized)
+            if (FreeformScale.lastProbeAgeMs() > 2_000L) refreshFreeformScale()
+            return
+        }
+
         val width = visible.width().coerceAtMost(workArea.width())
         var height = visible.height().coerceAtMost(workArea.height())
         if (landscape) {
@@ -583,6 +625,7 @@ class MiniWindowController @Inject constructor(
             Rect(visible.left, visible.top, visible.left + width, visible.top + height),
             workArea,
         )
+        freeformTargetVisible = target
         val allocation = allocationForVisible(target)
         Log.i(
             "MiniWindow",
@@ -590,7 +633,9 @@ class MiniWindowController @Inject constructor(
         )
         requestFreeformBounds(allocation)
         freeformControlHost.anchorTo(target)
-        refreshFreeformScale()
+        // The resize above triggers another configuration change; avoid
+        // dumping SurfaceFlinger again for the same orientation.
+        if (FreeformScale.lastProbeAgeMs() > 2_000L) refreshFreeformScale()
     }
 
     private fun requestFreeformBounds(bounds: Rect) {
