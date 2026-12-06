@@ -1,14 +1,15 @@
 package dev.minios.ocremote.ui.mini
 
 import android.app.Activity
-import android.content.ComponentCallbacks
 import android.content.Context
 import android.content.Intent
-import android.content.res.Configuration
 import android.graphics.Rect
+import android.hardware.display.DisplayManager
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.view.Display
+import android.view.Surface
 import android.widget.Toast
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
@@ -96,6 +97,7 @@ class MiniWindowController @Inject constructor(
     private var freeformResizeDx: Float = 0f
     private var freeformResizeDy: Float = 0f
     private var freeformMaximizedFrom: Rect? = null
+    private var lastDisplayRotation: Int = Surface.ROTATION_0
     private var freeformActivityRef: WeakReference<Activity>? = null
 
     init {
@@ -175,18 +177,32 @@ class MiniWindowController @Inject constructor(
                 Log.i("MiniWindow", "Shizuku binder died")
             }
         }
-        // Freeform tasks do not relayout themselves on rotation. Observe the
-        // process configuration so the window can keep its width and trim the
-        // height for landscape instead of being clipped by the system bars.
+        // Rotation is a display-space event. ComponentCallbacks also fire for
+        // every freeform resize (window bounds are part of Configuration), which
+        // made our own task resize trigger another resize. DisplayListener only
+        // reports display changes.
         runCatching {
-            appContext.registerComponentCallbacks(object : ComponentCallbacks {
-                override fun onConfigurationChanged(newConfig: Configuration) {
-                    if (freeformTaskId == null) return
-                    mainHandler.postDelayed({ onFreeformConfigurationChanged() }, 300L)
-                }
+            val displayManager = appContext.getSystemService(DisplayManager::class.java)
+            lastDisplayRotation = displayManager
+                ?.getDisplay(Display.DEFAULT_DISPLAY)
+                ?.rotation
+                ?: Surface.ROTATION_0
+            displayManager?.registerDisplayListener(
+                object : DisplayManager.DisplayListener {
+                    override fun onDisplayAdded(displayId: Int) = Unit
 
-                override fun onLowMemory() = Unit
-            })
+                    override fun onDisplayRemoved(displayId: Int) = Unit
+
+                    override fun onDisplayChanged(displayId: Int) {
+                        if (displayId != Display.DEFAULT_DISPLAY) return
+                        val rotation = displayManager.getDisplay(displayId)?.rotation ?: return
+                        if (lastDisplayRotation == rotation) return
+                        lastDisplayRotation = rotation
+                        mainHandler.postDelayed({ onDisplayRotationChanged() }, 300L)
+                    }
+                },
+                mainHandler,
+            )
         }
     }
 
@@ -639,12 +655,12 @@ class MiniWindowController @Inject constructor(
      * a wide strip instead of a letterboxed column; then clamp it back into the
      * new work area (status/navigation bars swap sides on rotation).
      */
-    private fun onFreeformConfigurationChanged() {
+    private fun onDisplayRotationChanged() {
         if (!freeformLaunched) return
         val current = freeformBounds ?: return
         val workArea = realDisplayWorkArea(appContext)
-        val visible = visibleBounds(current)
         val landscape = workArea.width() > workArea.height()
+        val visible = visibleBounds(current)
 
         // A maximized window should stay maximized across rotation; applying the
         // "preserve width" rule would turn it into a half-width strip in
