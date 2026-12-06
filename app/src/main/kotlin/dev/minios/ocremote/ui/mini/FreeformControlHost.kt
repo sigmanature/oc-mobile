@@ -53,9 +53,7 @@ class FreeformControlHost(
     private var resizeHandle: View? = null
     private var resizeHandleParams: WindowManager.LayoutParams? = null
     private val hostContext: Context by lazy {
-        val display = (context.getSystemService(Context.WINDOW_SERVICE) as WindowManager)
-            .defaultDisplay
-        context.createDisplayContext(display)
+        overlayWindowContext(context, overlayType())
     }
 
     fun show(bounds: Rect) {

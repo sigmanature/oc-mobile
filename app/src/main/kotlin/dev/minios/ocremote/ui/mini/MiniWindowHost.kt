@@ -66,7 +66,10 @@ class MiniWindowHost(
         val context = context ?: return
         if (visible) return
 
-        val composeView = ComposeView(context)
+        val hostContext = overlayWindowContext(context, overlayType())
+        val hostWindowManager = hostContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        windowManager = hostWindowManager
+        val composeView = ComposeView(hostContext)
         val lifecycleOwner = MiniWindowLifecycleOwner()
         composeView.setViewTreeLifecycleOwner(lifecycleOwner)
         composeView.setViewTreeSavedStateRegistryOwner(lifecycleOwner)
@@ -90,9 +93,9 @@ class MiniWindowHost(
             }
         }
 
-        val layoutParams = createLayoutParams(context)
+        val layoutParams = createLayoutParams(hostContext)
         try {
-            windowManager?.addView(composeView, layoutParams)
+            hostWindowManager.addView(composeView, layoutParams)
         } catch (error: Exception) {
             lifecycleOwner.destroy()
             return
@@ -124,18 +127,20 @@ class MiniWindowHost(
         updateWindowSize()
     }
 
+    private fun overlayType(): Int = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+    } else {
+        @Suppress("DEPRECATION")
+        WindowManager.LayoutParams.TYPE_PHONE
+    }
+
     private fun createLayoutParams(context: Context): WindowManager.LayoutParams {
         val width = dp(context, if (expandedState.value) EXPANDED_WIDTH_DP else COMPACT_WIDTH_DP)
         val screenWidth = realDisplayBounds(context).width()
         return WindowManager.LayoutParams(
             width,
             WindowManager.LayoutParams.WRAP_CONTENT,
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-            } else {
-                @Suppress("DEPRECATION")
-                WindowManager.LayoutParams.TYPE_PHONE
-            },
+            overlayType(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
