@@ -472,8 +472,10 @@ class MiniWindowController @Inject constructor(
         val workArea = realDisplayWorkArea(appContext)
         val baseVisible = visibleBounds(base)
         val density = appContext.resources.displayMetrics.density
-        val minWidth = (240 * density).toInt().coerceAtMost(workArea.width())
-        val minHeight = (180 * density).toInt().coerceAtMost(workArea.height())
+        // Keep the floor low: MIUI itself clamps the task to its own minimum,
+        // and a mini window should be allowed to become genuinely small.
+        val minWidth = (120 * density).toInt().coerceAtMost(workArea.width())
+        val minHeight = (100 * density).toInt().coerceAtMost(workArea.height())
         val width = (baseVisible.width() + freeformResizeDx.toInt())
             .coerceIn(minWidth, workArea.width())
         val height = (baseVisible.height() + freeformResizeDy.toInt())
@@ -490,6 +492,7 @@ class MiniWindowController @Inject constructor(
         val pending = allocationForVisible(visible)
         freeformResizePending = pending
         freeformControlHost.updateDragPreview(visible)
+        freeformControlHost.moveResizeHandle(visible)
     }
 
     private fun finishFreeformResize() {

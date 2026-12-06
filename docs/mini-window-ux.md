@@ -92,6 +92,8 @@
 - 探测优先使用 **SurfaceFlinger 的 task layer transform**（真实合成比例），`dumpsys window` 的 TaskSnapshot `mFreeformScale` 只作为回退。实测横屏 snapshot=0.7，而 live=0.5979
 - 探测到比例变化时，用最后一次“目标可见窗口”重新计算 task bounds，避免窗口比例错误
 - `FreeformControlBar`：⠿ 移动、⤡ 自由缩放（预览框，松手提交）、⛶ 最大化/还原
+- 窗口右下角新增独立拖动柄，拖动时同样走“预览 → 松手提交”；最小尺寸从 240×180dp 降到 120×100dp，不再卡在固定宽度
+- overlay 视图改用 display context 创建：Service 的 configuration 会跟随 freeform 窗口，之前缩小窗口后控制条被限制到 575px
 - 预设改为“可见窗口比例”，横屏单独一套比例；旋转时保留宽度、压低高度并重新 clamp
 - 最大化状态旋转后保持最大化（否则会变成半宽条）
 - 附带修复 `OpenCodeConnectionService`：`startForegroundService` 后先 `startForeground`，再做 SSH/网络，避免隧道超时触发 service ANR
