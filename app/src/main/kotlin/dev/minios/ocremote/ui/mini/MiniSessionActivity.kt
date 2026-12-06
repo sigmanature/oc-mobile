@@ -83,12 +83,14 @@ class MiniSessionActivity : ComponentActivity() {
     @Inject lateinit var monitor: MiniSessionMonitor
     @Inject lateinit var serverRepository: ServerRepository
     @Inject lateinit var api: OpenCodeApi
+    @Inject lateinit var presentation: MiniPresentationCoordinator
 
     private var serverId: String = ""
     private var sessionId: String = ""
     private var serverConfig: ServerConfig? = null
     private var pipEntered = false
     private var inPip by mutableStateOf(false)
+    private var presentationToken: Long = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -100,6 +102,14 @@ class MiniSessionActivity : ComponentActivity() {
             return
         }
         monitor.select(serverId, sessionId)
+        presentationToken = presentation.request(MiniSurface.Pip, serverId, sessionId).token
+        lifecycleScope.launch {
+            presentation.state.collect { state ->
+                if (state.surface != MiniSurface.Pip || state.token != presentationToken) {
+                    finishAndRemoveTask()
+                }
+            }
+        }
 
         setContent {
             val state by monitor.state.collectAsState()
@@ -152,6 +162,7 @@ class MiniSessionActivity : ComponentActivity() {
         serverId = nextServerId
         sessionId = nextSessionId
         monitor.select(serverId, sessionId)
+        presentationToken = presentation.request(MiniSurface.Pip, serverId, sessionId).token
         pipEntered = false
         updatePipParams()
         lifecycleScope.launch {
@@ -163,6 +174,11 @@ class MiniSessionActivity : ComponentActivity() {
             hideIme()
             window.decorView.postDelayed({ tryEnterPip(attempt = 0) }, 150L)
         }
+    }
+
+    override fun onDestroy() {
+        presentation.clearIf(presentationToken, MiniSurface.Pip)
+        super.onDestroy()
     }
 
     private fun hideIme() {

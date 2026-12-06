@@ -49,6 +49,7 @@ enum class MiniWindowShowResult {
 @Singleton
 class MiniWindowController @Inject constructor(
     @ApplicationContext private val appContext: Context,
+    private val presentation: MiniPresentationCoordinator,
     private val monitor: MiniSessionMonitor,
     private val serverRepository: ServerRepository,
     private val eventReducer: EventReducer,
@@ -98,6 +99,30 @@ class MiniWindowController @Inject constructor(
     private var freeformActivityRef: WeakReference<Activity>? = null
 
     init {
+        // The card is the only surface this controller draws itself. PiP and
+        // the freeform Activity observe the same state and close themselves
+        // when another surface takes over.
+        scope.launch {
+            presentation.state.collect { state ->
+                mainHandler.post {
+                    when (state.surface) {
+                        MiniSurface.Card -> {
+                            if (state.sessionId.isNotBlank() &&
+                                host.isAttached() &&
+                                !host.isVisible()
+                            ) {
+                                host.show()
+                            }
+                        }
+                        MiniSurface.None,
+                        MiniSurface.Pip,
+                        MiniSurface.Freeform -> {
+                            if (host.isVisible()) host.hide()
+                        }
+                    }
+                }
+            }
+        }
         scope.launch {
             for (bounds in resizeChannel) {
                 val taskId = freeformTaskId ?: continue
@@ -169,6 +194,7 @@ class MiniWindowController @Inject constructor(
     }
 
     fun detach() {
+        presentation.clear()
         host.detach()
         freeformControlHost.hide()
         activeConfig = null
@@ -231,8 +257,8 @@ class MiniWindowController @Inject constructor(
         if (!freeformLaunched) return
         freeformLaunched = false
         mainHandler.postDelayed({
-            if (activeSessionId.isNotBlank() && host.isAttached() && !host.isVisible()) {
-                host.show()
+            if (activeSessionId.isNotBlank() && host.isAttached()) {
+                presentation.request(MiniSurface.Card, activeServerId, activeSessionId)
             }
         }, 300L)
     }
@@ -242,6 +268,7 @@ class MiniWindowController @Inject constructor(
     fun show(serverId: String, sessionId: String): MiniWindowShowResult {
         if (sessionId.isBlank()) return MiniWindowShowResult.NotAttached
         if (!canDrawOverlays()) {
+            presentation.clear()
             host.hide()
             return MiniWindowShowResult.NeedsPermission
         }
@@ -255,15 +282,13 @@ class MiniWindowController @Inject constructor(
             activeConfig = serverRepository.getServer(serverId)
         }
 
-        if (host.isVisible()) {
-            host.setExpanded(true)
-        } else {
-            host.show()
-        }
+        presentation.request(MiniSurface.Card, serverId, sessionId)
+        if (host.isVisible()) host.setExpanded(true)
         return MiniWindowShowResult.Shown
     }
 
     fun hide() {
+        presentation.clear()
         host.hide()
     }
 
@@ -320,6 +345,11 @@ class MiniWindowController @Inject constructor(
                             "visible=${visibleBounds(bounds)}",
                     )
                     hide()
+                    presentation.request(
+                        MiniSurface.Freeform,
+                        activeServerId,
+                        activeSessionId,
+                    )
                     freeformControlHost.show(visibleBounds(bounds))
                     mainHandler.postDelayed({ refreshFreeformScale() }, 1500L)
                 }
